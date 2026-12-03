@@ -1,0 +1,5 @@
+-- ASUS laptop special keys (matched by raw key code; tested on a VivoBook M513UA)
+-- Find your codes with: libinput debug-events --show-keycodes  (code = evdev code + 8)
+hl.bind("code:538", hl.dsp.exec_cmd("~/.config/hypr/custom/scripts/touchpad-toggle.sh"), {description = "Touchpad on/off key"})
+hl.bind("code:220", hl.dsp.exec_cmd("~/.config/hypr/custom/scripts/camera-toggle.sh"), {description = "Camera key: open/close Camera"})
+hl.bind("code:156", hl.dsp.global("quickshell:settingsToggle"), {description = "MyASUS key: shell settings"})

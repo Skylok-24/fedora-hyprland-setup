@@ -1,0 +1,1253 @@
+diff --git a/modules/common/Config.qml b/modules/common/Config.qml
+index 98f73f4..0783963 100644
+--- a/modules/common/Config.qml
++++ b/modules/common/Config.qml
+@@ -290,6 +290,8 @@ Singleton {
+                     }
+                     property bool shadow: true
+                     property list<string> menuHidden: []
++                    // Re-arrange all widgets onto calm areas of the wallpaper when it changes
++                    property bool autoArrange: true
+                     property JsonObject clock: JsonObject {
+                         property bool enable: true
+                         property bool showOnlyWhenLocked: false
+@@ -459,6 +461,35 @@ Singleton {
+                         property bool vertical: false
+                     }
+ 
++                    property JsonObject github: JsonObject {
++                        property bool enable: false
++                        property string placementStrategy: "free"
++                        property real x: 400
++                        property real y: 420
++                        property real z: 0
++                        property string username: ""
++                        property int weeks: 22             // columns shown (max 53)
++                        property bool githubGreen: true    // false = follow wallpaper accent colors
++                        property int refreshMinutes: 30
++                    }
++
++                    property JsonObject prayer: JsonObject {
++                        property bool enable: false
++                        property string placementStrategy: "free"
++                        property real x: 1500
++                        property real y: 120
++                        property real z: 0
++                        property string city: "Makkah"
++                        property real latitude: 21.4225
++                        property real longitude: 39.8262
++                        property real fajrAngle: 18       // Algeria: 18 / 17
++                        property real ishaAngle: 17
++                        property int asrMethod: 1         // 1 = standard (Shafi'i/Maliki), 2 = Hanafi
++                        property list<int> offsets: [0, 0, 0, 0, 0, 0] // minutes: fajr, sunrise, dhuhr, asr, maghrib, isha
++                        property bool showArabicNames: true
++                        property bool notify: true        // notification when a prayer time starts
++                    }
++
+                     property JsonObject timers: JsonObject {
+                         property bool enable: false
+                         property string placementStrategy: "free"
+diff --git a/modules/ii/background/WidgetsLoader.qml b/modules/ii/background/WidgetsLoader.qml
+index 7babb8b..7f3f59a 100644
+--- a/modules/ii/background/WidgetsLoader.qml
++++ b/modules/ii/background/WidgetsLoader.qml
+@@ -20,6 +20,8 @@ import qs.modules.ii.background.widgets.notes
+ import qs.modules.ii.background.widgets.todo
+ import qs.modules.ii.background.widgets.timers
+ import qs.modules.ii.background.widgets.customtext
++import qs.modules.ii.background.widgets.github
++import qs.modules.ii.background.widgets.prayer
+ 
+ Item {
+     id: root
+@@ -44,6 +46,8 @@ Item {
+             { key: "media" },
+             { key: "images" },
+             { key: "resources" },
++            { key: "github" },
++            { key: "prayer" },
+             { key: "worldClock" },
+             { key: "userCard" },
+             { key: "todo" },
+@@ -76,6 +80,8 @@ Item {
+                     case "media":       return mediaComp
+                     case "images":      return imagesComp
+                     case "resources":   return resourcesComp
++                    case "github":      return githubComp
++                    case "prayer":      return prayerComp
+                     case "worldClock":  return worldClockComp
+                     case "userCard":    return userCardComp
+                     case "todo":        return todoComp
+@@ -214,6 +220,28 @@ Item {
+             wallpaperItem: root.wallpaperItem
+         }
+     }
++    Component {
++        id: prayerComp
++        PrayerWidget {
++            screenWidth: root.screen.width
++            screenHeight: root.screen.height
++            scaledScreenWidth: root.screen.width
++            scaledScreenHeight: root.screen.height
++            wallpaperScale: 1
++            wallpaperItem: root.wallpaperItem
++        }
++    }
++    Component {
++        id: githubComp
++        GitHubWidget {
++            screenWidth: root.screen.width
++            screenHeight: root.screen.height
++            scaledScreenWidth: root.screen.width
++            scaledScreenHeight: root.screen.height
++            wallpaperScale: 1
++            wallpaperItem: root.wallpaperItem
++        }
++    }
+     Component {
+         id: resourcesComp
+         ResourcesWidget {
+diff --git a/modules/ii/background/widgets/AbstractBackgroundWidget.qml b/modules/ii/background/widgets/AbstractBackgroundWidget.qml
+index 9ff1ead..04cb0a5 100644
+--- a/modules/ii/background/widgets/AbstractBackgroundWidget.qml
++++ b/modules/ii/background/widgets/AbstractBackgroundWidget.qml
+@@ -5,10 +5,16 @@ import qs
+ import qs.modules.common
+ import qs.modules.common.functions
+ import qs.modules.common.widgets.widgetCanvas
++import qs.services
+ 
+ AbstractWidget {
+     id: root
+ 
++    // Tell the auto-arranger how much room this widget takes
++    onWidthChanged: DesktopWidgets.reportSize(configEntryName, width, height)
++    onHeightChanged: DesktopWidgets.reportSize(configEntryName, width, height)
++    Component.onCompleted: DesktopWidgets.reportSize(configEntryName, width, height)
++
+     required property string configEntryName
+     required property int screenWidth
+     required property int screenHeight
+@@ -73,7 +79,16 @@ AbstractWidget {
+     property string wallpaperPath: wallpaperIsVideo ? Config.options.background.thumbnailPath : Config.options.background.wallpaperPath
+     
+     onWallpaperPathChanged: refreshPlacementIfNeeded()
+-    onPlacementStrategyChanged: refreshPlacementIfNeeded()
++    onPlacementStrategyChanged: {
++        // Switching to "free" (e.g. by the auto-arranger): follow config x/y again,
++        // since automatic placement overwrote the bindings
++        if (placementStrategy === "free") {
++            root.targetX = Qt.binding(() => Math.max(0, Math.min(configEntry.x, scaledScreenWidth - width)));
++            root.targetY = Qt.binding(() => Math.max(0, Math.min(configEntry.y, scaledScreenHeight - height)));
++            root.restoreXYBinding();
++        }
++        refreshPlacementIfNeeded();
++    }
+     Connections {
+         target: Config
+         function onReadyChanged() { refreshPlacementIfNeeded() }
+diff --git a/modules/ii/background/widgets/github/GitHubWidget.qml b/modules/ii/background/widgets/github/GitHubWidget.qml
+new file mode 100644
+index 0000000..b3334ad
+--- /dev/null
++++ b/modules/ii/background/widgets/github/GitHubWidget.qml
+@@ -0,0 +1,225 @@
++pragma ComponentBehavior: Bound
++
++import QtQuick
++import QtQuick.Layouts
++import qs
++import qs.services
++import qs.modules.common
++import qs.modules.common.widgets
++import qs.modules.common.widgets.widgetCanvas
++import qs.modules.ii.background.widgets
++
++/**
++ * GitHub contributions heatmap (public calendar, no token).
++ * Header: @user + current streak · grid of the last N weeks · footer: totals,
++ * or the hovered day's count. Click the header to open the profile.
++ */
++AbstractBackgroundWidget {
++    id: root
++    configEntryName: "github"
++    hoverEnabled: true
++
++    Component.onCompleted: GitHubContributions.consumers++
++    Component.onDestruction: GitHubContributions.consumers--
++
++    readonly property var opts: Config.options.background.widgets.github
++    readonly property int weeks: Math.max(4, Math.min(53, opts.weeks ?? 22))
++    readonly property int cell: 12
++    readonly property int gap: 3
++    readonly property real padding: 18
++
++    readonly property color colFg: Appearance.colors.colOnPrimaryContainer
++    // Brighter than GitHub's dark-mode greens so they read on a tinted glass card
++    readonly property var greenLevels: ["#1f8f3a", "#2fb350", "#45d46a", "#7dff9a"]
++
++    // Index of the first day shown, so that columns are whole Sun..Sat weeks
++    // and the last column ends on the most recent day.
++    readonly property var days: GitHubContributions.days
++    readonly property int lastDow: days.length > 0 ? new Date(days[days.length - 1].date + "T12:00:00").getDay() : 6
++    readonly property int startIndex: Math.max(0, days.length - ((weeks - 1) * 7 + lastDow + 1))
++
++    property var hoveredDay: null
++
++    // Empty days are dark "holes"; any contribution is bright, so active days
++    // stand out at a glance regardless of the wallpaper.
++    function levelColor(level) {
++        if (level <= 0) return Qt.rgba(0, 0, 0, 0.28);
++        if (opts.githubGreen) return greenLevels[Math.min(3, level - 1)];
++        const c = Appearance.colors.colPrimary;
++        const l = Math.min(3, level - 1);
++        // Mix the accent toward white for higher levels: clearly brighter steps
++        const t = [0.0, 0.25, 0.5, 0.8][l];
++        return Qt.rgba(c.r + (1 - c.r) * t, c.g + (1 - c.g) * t, c.b + (1 - c.b) * t, 1.0);
++    }
++    function dayAt(col, row) {
++        const i = startIndex + col * 7 + row;
++        return i < days.length ? days[i] : null;
++    }
++    function fmtDate(iso) {
++        return Qt.locale().toString(new Date(iso + "T12:00:00"), "ddd d MMM yyyy");
++    }
++
++    implicitWidth: card.implicitWidth
++    implicitHeight: card.implicitHeight
++
++    WidgetCard {
++        id: card
++        widget: root
++        implicitWidth: content.implicitWidth + root.padding * 2
++        implicitHeight: content.implicitHeight + root.padding * 2
++
++        ColumnLayout {
++            id: content
++            anchors.centerIn: parent
++            spacing: 10
++
++            // ── Header ──────────────────────────────────────────
++            RowLayout {
++                Layout.fillWidth: true
++                spacing: 8
++
++                MaterialSymbol {
++                    text: "commit"
++                    iconSize: 20
++                    color: root.colFg
++                }
++                StyledText {
++                    text: GitHubContributions.username.length > 0 ? "@" + GitHubContributions.username : "GitHub"
++                    font.pixelSize: Appearance.font.pixelSize.normal
++                    font.weight: Font.DemiBold
++                    color: root.colFg
++
++                    MouseArea {
++                        anchors.fill: parent
++                        cursorShape: Qt.PointingHandCursor
++                        enabled: GitHubContributions.username.length > 0
++                        onClicked: Qt.openUrlExternally("https://github.com/" + GitHubContributions.username)
++                    }
++                }
++                Item { Layout.fillWidth: true }
++
++                // Current streak chip
++                Rectangle {
++                    visible: GitHubContributions.days.length > 0
++                    radius: height / 2
++                    implicitHeight: 24
++                    implicitWidth: streakRow.implicitWidth + 16
++                    color: Qt.rgba(root.colFg.r, root.colFg.g, root.colFg.b, 0.10)
++                    Row {
++                        id: streakRow
++                        anchors.centerIn: parent
++                        spacing: 3
++                        MaterialSymbol {
++                            anchors.verticalCenter: parent.verticalCenter
++                            text: "local_fire_department"
++                            iconSize: 16
++                            fill: GitHubContributions.streak > 0 ? 1 : 0
++                            color: GitHubContributions.streak > 0 ? Appearance.colors.colPrimary : root.colFg
++                            opacity: GitHubContributions.streak > 0 ? 1 : 0.5
++                        }
++                        StyledText {
++                            anchors.verticalCenter: parent.verticalCenter
++                            text: GitHubContributions.streak + (GitHubContributions.streak === 1 ? " day" : " days")
++                            font.pixelSize: Appearance.font.pixelSize.small
++                            font.weight: Font.Medium
++                            color: root.colFg
++                        }
++                    }
++                }
++            }
++
++            // ── Month labels ────────────────────────────────────
++            Item {
++                visible: GitHubContributions.days.length > 0
++                implicitWidth: grid.implicitWidth
++                implicitHeight: 14
++                Repeater {
++                    model: root.weeks
++                    delegate: StyledText {
++                        required property int index
++                        readonly property var first: root.dayAt(index, 0)
++                        readonly property var prev: index > 0 ? root.dayAt(index - 1, 0) : null
++                        // Label a column when its month differs from the previous column's
++                        visible: !!first && (!prev || first.date.slice(5, 7) !== prev.date.slice(5, 7)) && index < root.weeks - 1
++                        x: index * (root.cell + root.gap)
++                        text: first ? Qt.locale().toString(new Date(first.date + "T12:00:00"), "MMM") : ""
++                        font.pixelSize: Appearance.font.pixelSize.smallest
++                        color: root.colFg
++                        opacity: 0.6
++                    }
++                }
++            }
++
++            // ── Heatmap ─────────────────────────────────────────
++            Grid {
++                id: grid
++                visible: GitHubContributions.days.length > 0
++                rows: 7
++                flow: Grid.TopToBottom
++                rowSpacing: root.gap
++                columnSpacing: root.gap
++
++                Repeater {
++                    model: root.weeks * 7
++                    delegate: Rectangle {
++                        id: cellRect
++                        required property int index
++                        readonly property var day: root.dayAt(Math.floor(index / 7), index % 7)
++                        width: root.cell
++                        height: root.cell
++                        radius: 3
++                        color: day ? root.levelColor(day.level) : "transparent"
++                        border.width: hover.containsMouse && day ? 1 : 0
++                        border.color: root.colFg
++
++                        MouseArea {
++                            id: hover
++                            anchors.fill: parent
++                            hoverEnabled: true
++                            onContainsMouseChanged: {
++                                if (containsMouse) root.hoveredDay = cellRect.day;
++                                else if (root.hoveredDay === cellRect.day) root.hoveredDay = null;
++                            }
++                        }
++                    }
++                }
++            }
++
++            // ── Empty / error state ─────────────────────────────
++            StyledText {
++                visible: GitHubContributions.days.length === 0
++                Layout.preferredWidth: root.weeks * (root.cell + root.gap)
++                Layout.preferredHeight: 7 * (root.cell + root.gap)
++                horizontalAlignment: Text.AlignHCenter
++                verticalAlignment: Text.AlignVCenter
++                wrapMode: Text.Wrap
++                text: GitHubContributions.loading ? "Loading contributions…" : GitHubContributions.error
++                color: root.colFg
++                opacity: 0.7
++            }
++
++            // ── Footer: hovered day, or totals ──────────────────
++            RowLayout {
++                visible: GitHubContributions.days.length > 0
++                Layout.fillWidth: true
++                StyledText {
++                    text: root.hoveredDay
++                        ? (root.hoveredDay.count === 0 ? "No contributions" : root.hoveredDay.count + (root.hoveredDay.count === 1 ? " contribution" : " contributions"))
++                          + " · " + root.fmtDate(root.hoveredDay.date)
++                        : Number(GitHubContributions.total).toLocaleString(Qt.locale(), "f", 0) + " contributions in the last year"
++                    font.pixelSize: Appearance.font.pixelSize.small
++                    color: root.colFg
++                    opacity: 0.8
++                }
++                Item { Layout.fillWidth: true }
++                StyledText {
++                    visible: !root.hoveredDay
++                    text: "best " + GitHubContributions.longest + "d"
++                    font.pixelSize: Appearance.font.pixelSize.small
++                    color: root.colFg
++                    opacity: 0.6
++                }
++            }
++        }
++    }
++}
+diff --git a/modules/ii/background/widgets/prayer/PrayerWidget.qml b/modules/ii/background/widgets/prayer/PrayerWidget.qml
+new file mode 100644
+index 0000000..5b6d07f
+--- /dev/null
++++ b/modules/ii/background/widgets/prayer/PrayerWidget.qml
+@@ -0,0 +1,175 @@
++pragma ComponentBehavior: Bound
++
++import QtQuick
++import QtQuick.Layouts
++import qs
++import qs.services
++import qs.modules.common
++import qs.modules.common.widgets
++import qs.modules.common.widgets.widgetCanvas
++import qs.modules.ii.background.widgets
++
++/**
++ * Prayer times widget (offline calculation, see services/PrayerTimes.qml).
++ * Header: city + date · "next prayer" panel with countdown · six times,
++ * next one highlighted, passed ones dimmed.
++ */
++AbstractBackgroundWidget {
++    id: root
++    configEntryName: "prayer"
++    hoverEnabled: true
++
++    Component.onCompleted: PrayerTimes.consumers++
++    Component.onDestruction: PrayerTimes.consumers--
++
++    readonly property var opts: Config.options.background.widgets.prayer
++    readonly property color colFg: Appearance.colors.colOnPrimaryContainer
++    readonly property color colAccent: Appearance.colors.colPrimary
++    readonly property real padding: 18
++    readonly property real cardWidth: 290
++
++    function label(key) {
++        return opts.showArabicNames
++            ? PrayerTimes.names[key] + "  ·  " + PrayerTimes.arabicNames[key]
++            : PrayerTimes.names[key];
++    }
++
++    implicitWidth: card.implicitWidth
++    implicitHeight: card.implicitHeight
++
++    WidgetCard {
++        id: card
++        widget: root
++        implicitWidth: root.cardWidth
++        implicitHeight: content.implicitHeight + root.padding * 2
++
++        ColumnLayout {
++            id: content
++            anchors {
++                left: parent.left; right: parent.right; top: parent.top
++                margins: root.padding
++            }
++            spacing: 12
++
++            // ── Header ──────────────────────────────────────────
++            RowLayout {
++                Layout.fillWidth: true
++                spacing: 8
++                MaterialSymbol {
++                    text: "mosque"
++                    iconSize: 20
++                    color: root.colFg
++                }
++                StyledText {
++                    text: root.opts.city
++                    font.pixelSize: Appearance.font.pixelSize.normal
++                    font.weight: Font.DemiBold
++                    color: root.colFg
++                }
++                Item { Layout.fillWidth: true }
++                StyledText {
++                    text: Qt.locale().toString(PrayerTimes.now, "ddd d MMM")
++                    font.pixelSize: Appearance.font.pixelSize.small
++                    color: root.colFg
++                    opacity: 0.65
++                }
++            }
++
++            // ── Next prayer panel ───────────────────────────────
++            Rectangle {
++                visible: PrayerTimes.nextKey !== ""
++                Layout.fillWidth: true
++                implicitHeight: nextCol.implicitHeight + 24
++                radius: Appearance.rounding?.normal ?? 14
++                color: Qt.rgba(root.colAccent.r, root.colAccent.g, root.colAccent.b, 0.22)
++
++                ColumnLayout {
++                    id: nextCol
++                    anchors.centerIn: parent
++                    spacing: 0
++                    StyledText {
++                        Layout.alignment: Qt.AlignHCenter
++                        text: "Next · " + (PrayerTimes.names[PrayerTimes.nextKey] ?? "")
++                              + (root.opts.showArabicNames ? "  " + (PrayerTimes.arabicNames[PrayerTimes.nextKey] ?? "") : "")
++                        font.pixelSize: Appearance.font.pixelSize.small
++                        color: root.colFg
++                        opacity: 0.8
++                    }
++                    StyledText {
++                        Layout.alignment: Qt.AlignHCenter
++                        text: Qt.formatTime(PrayerTimes.nextAt, "hh:mm")
++                        font.pixelSize: 34
++                        font.weight: Font.Bold
++                        font.family: Appearance.font.family.numbers
++                        color: root.colFg
++                    }
++                    StyledText {
++                        Layout.alignment: Qt.AlignHCenter
++                        text: "in " + PrayerTimes.countdown
++                        font.pixelSize: Appearance.font.pixelSize.small
++                        font.weight: Font.Medium
++                        color: root.colFg
++                    }
++                }
++            }
++
++            // ── Today's times ───────────────────────────────────
++            ColumnLayout {
++                Layout.fillWidth: true
++                spacing: 2
++
++                Repeater {
++                    model: PrayerTimes.order
++                    delegate: Rectangle {
++                        id: row
++                        required property string modelData
++                        // Only highlight when the next prayer is today (after Isha it's tomorrow's Fajr)
++                        readonly property bool isNext: modelData === PrayerTimes.nextKey
++                            && Qt.formatDate(PrayerTimes.nextAt, "yyyyMMdd") === Qt.formatDate(PrayerTimes.now, "yyyyMMdd")
++                        readonly property bool passed: PrayerTimes.isPassed(modelData) && !isNext
++                        readonly property bool isSunrise: modelData === "sunrise"
++
++                        Layout.fillWidth: true
++                        implicitHeight: 30
++                        radius: 9
++                        color: isNext ? Qt.rgba(root.colAccent.r, root.colAccent.g, root.colAccent.b, 0.35) : "transparent"
++
++                        RowLayout {
++                            anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
++                            MaterialSymbol {
++                                text: row.isSunrise ? "wb_twilight" : (row.isNext ? "notifications_active" : "schedule")
++                                iconSize: 15
++                                fill: row.isNext ? 1 : 0
++                                color: root.colFg
++                                opacity: row.passed ? 0.4 : 0.85
++                            }
++                            StyledText {
++                                Layout.fillWidth: true
++                                text: root.label(row.modelData)
++                                font.pixelSize: Appearance.font.pixelSize.small
++                                font.weight: row.isNext ? Font.DemiBold : Font.Normal
++                                color: root.colFg
++                                opacity: row.passed ? 0.45 : (row.isSunrise ? 0.7 : 1)
++                            }
++                            StyledText {
++                                text: PrayerTimes.today[row.modelData] ?? "--:--"
++                                font.pixelSize: Appearance.font.pixelSize.small
++                                font.family: Appearance.font.family.numbers
++                                font.weight: row.isNext ? Font.Bold : Font.Medium
++                                color: root.colFg
++                                opacity: row.passed ? 0.45 : 1
++                            }
++                        }
++                    }
++                }
++            }
++
++            StyledText {
++                visible: PrayerTimes.error !== ""
++                text: PrayerTimes.error
++                color: root.colFg
++                opacity: 0.7
++            }
++        }
++    }
++}
+diff --git a/scripts/github/contributions.py b/scripts/github/contributions.py
+new file mode 100755
+index 0000000..2e6b2e9
+--- /dev/null
++++ b/scripts/github/contributions.py
+@@ -0,0 +1,82 @@
++#!/usr/bin/env python3
++"""
++Fetch a GitHub user's public contribution calendar and print it as JSON.
++
++Uses the same public HTML endpoint github.com renders on profile pages, so no
++token or login is needed. Output:
++  {"user": str, "total": int, "streak": int, "longest": int,
++   "days": [{"date": "YYYY-MM-DD", "count": int, "level": 0-4}, ...]}
++On failure: {"error": "..."} (exit code 1).
++"""
++import datetime
++import json
++import re
++import sys
++import urllib.request
++
++DAY_RE = re.compile(r'<td[^>]*?data-date="(\d{4}-\d{2}-\d{2})"[^>]*?id="([^"]+)"[^>]*?data-level="(\d)"')
++TIP_RE = re.compile(r'<tool-tip[^>]*?for="([^"]+)"[^>]*>([^<]*)</tool-tip>')
++COUNT_RE = re.compile(r'^(\d[\d,]*) contributions?')
++
++
++def fail(msg):
++    print(json.dumps({"error": msg}))
++    sys.exit(1)
++
++
++def main():
++    if len(sys.argv) < 2 or not re.fullmatch(r"[A-Za-z0-9-]{1,39}", sys.argv[1]):
++        fail("invalid username")
++    user = sys.argv[1]
++
++    req = urllib.request.Request(
++        f"https://github.com/users/{user}/contributions",
++        headers={"User-Agent": "end4-pC-desktop-widget", "Accept": "text/html"},
++    )
++    try:
++        with urllib.request.urlopen(req, timeout=20) as r:
++            html = r.read().decode("utf-8", "replace")
++    except Exception as e:  # network down, 404, rate limit...
++        fail(f"fetch failed: {e}")
++
++    tips = {}
++    for cell_id, text in TIP_RE.findall(html):
++        m = COUNT_RE.match(text.strip())
++        tips[cell_id] = int(m.group(1).replace(",", "")) if m else 0
++
++    days = []
++    for date, cell_id, level in DAY_RE.findall(html):
++        days.append({"date": date, "count": tips.get(cell_id, 0), "level": int(level)})
++    if not days:
++        fail("no contribution data found")
++    days.sort(key=lambda d: d["date"])
++
++    # Current streak: consecutive active days ending today (or yesterday,
++    # so the streak doesn't look broken before you commit today).
++    today = datetime.date.today().isoformat()
++    past = [d for d in days if d["date"] <= today]
++    streak = 0
++    for i, d in enumerate(reversed(past)):
++        if d["count"] > 0:
++            streak += 1
++        elif i == 0:
++            continue  # today has no contributions yet
++        else:
++            break
++
++    longest = run = 0
++    for d in past:
++        run = run + 1 if d["count"] > 0 else 0
++        longest = max(longest, run)
++
++    print(json.dumps({
++        "user": user,
++        "total": sum(d["count"] for d in past),
++        "streak": streak,
++        "longest": longest,
++        "days": past,
++    }))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/scripts/images/arrange-widgets-venv.sh b/scripts/images/arrange-widgets-venv.sh
+new file mode 100755
+index 0000000..fa4eb96
+--- /dev/null
++++ b/scripts/images/arrange-widgets-venv.sh
+@@ -0,0 +1,6 @@
++#!/usr/bin/env bash
++SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++
++source $(eval echo $ILLOGICAL_IMPULSE_VIRTUAL_ENV)/bin/activate
++"$SCRIPT_DIR/arrange_widgets.py" "$@"
++deactivate
+diff --git a/scripts/images/arrange_widgets.py b/scripts/images/arrange_widgets.py
+new file mode 100755
+index 0000000..cd2a9a8
+--- /dev/null
++++ b/scripts/images/arrange_widgets.py
+@@ -0,0 +1,106 @@
++#!/usr/bin/env python3
++"""
++Arrange several desktop widgets on the calmest parts of a wallpaper without
++overlapping each other or the bar.
++
++Usage:
++  arrange_widgets.py WALLPAPER --screen-width W --screen-height H
++                     --widgets '[{"key":"clock","w":240,"h":240}, ...]'
++                     [--top-reserve 70] [--bottom-reserve 20] [--margin 24] [--gap 18]
++
++Prints {"positions": {"clock": {"x": .., "y": ..}, ...}}.
++
++How it scores a spot: "busyness" = local edge/detail energy of the wallpaper
++(Sobel gradients, blurred), plus a mild penalty toward the screen centre where
++the subject of most wallpapers sits. Widgets are placed largest first; each one
++takes the lowest-cost free spot.
++"""
++import os
++os.environ["OPENCV_LOG_LEVEL"] = "SILENT"
++import argparse
++import json
++
++import cv2
++import numpy as np
++
++
++def load_fill(path, sw, sh):
++    img = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
++    if img is None:
++        raise FileNotFoundError(path)
++    h, w = img.shape
++    s = max(sw / w, sh / h)  # same "fill" scaling as the wallpaper itself
++    img = cv2.resize(img, (max(sw, int(w * s)), max(sh, int(h * s))), interpolation=cv2.INTER_AREA)
++    h, w = img.shape
++    x0, y0 = (w - sw) // 2, (h - sh) // 2
++    return img[y0:y0 + sh, x0:x0 + sw]
++
++
++def busy_map(gray):
++    g = cv2.GaussianBlur(gray, (0, 0), 1.5).astype(np.float32)
++    gx = cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3)
++    gy = cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3)
++    mag = cv2.magnitude(gx, gy)
++    mag = cv2.GaussianBlur(mag, (0, 0), 12)          # "how detailed is this neighbourhood"
++    mag /= (mag.max() + 1e-6)
++    h, w = mag.shape
++    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
++    # Distance from centre, 0 at centre .. 1 at corners -> centre gets +0.25 cost
++    d = np.sqrt(((xx - w / 2) / (w / 2)) ** 2 + ((yy - h / 2) / (h / 2)) ** 2) / np.sqrt(2)
++    return mag + 0.25 * (1.0 - d)
++
++
++def rect_sum(ii, x, y, w, h):
++    return ii[y + h, x + w] - ii[y, x + w] - ii[y + h, x] + ii[y, x]
++
++
++def overlaps(a, b, gap):
++    ax, ay, aw, ah = a
++    bx, by, bw, bh = b
++    return not (ax + aw + gap <= bx or bx + bw + gap <= ax or ay + ah + gap <= by or by + bh + gap <= ay)
++
++
++def main():
++    p = argparse.ArgumentParser()
++    p.add_argument("wallpaper")
++    p.add_argument("--screen-width", type=int, required=True)
++    p.add_argument("--screen-height", type=int, required=True)
++    p.add_argument("--widgets", required=True)
++    p.add_argument("--top-reserve", type=int, default=70)
++    p.add_argument("--bottom-reserve", type=int, default=20)
++    p.add_argument("--margin", type=int, default=24)
++    p.add_argument("--gap", type=int, default=18)
++    a = p.parse_args()
++
++    sw, sh = a.screen_width, a.screen_height
++    widgets = json.loads(a.widgets)
++    cost = busy_map(load_fill(a.wallpaper, sw, sh))
++    ii = cv2.integral(cost.astype(np.float64))
++
++    step = 12
++    placed = []
++    positions = {}
++    for wd in sorted(widgets, key=lambda w: -w["w"] * w["h"]):
++        w, h = int(wd["w"]), int(wd["h"])
++        x_min, y_min = a.margin, a.top_reserve
++        x_max, y_max = sw - a.margin - w, sh - a.bottom_reserve - h
++        best = None
++        for y in range(y_min, max(y_min, y_max) + 1, step):
++            for x in range(x_min, max(x_min, x_max) + 1, step):
++                r = (x, y, w, h)
++                if any(overlaps(r, q, a.gap) for q in placed):
++                    continue
++                c = rect_sum(ii, x, y, w, h) / (w * h)
++                if best is None or c < best[0]:
++                    best = (c, x, y)
++        if best is None:  # no free spot: keep it inside the screen at least
++            best = (0, max(x_min, min(x_max, int(wd.get("x", x_min)))), max(y_min, min(y_max, int(wd.get("y", y_min)))))
++        _, x, y = best
++        placed.append((x, y, w, h))
++        positions[wd["key"]] = {"x": x, "y": y}
++
++    print(json.dumps({"positions": positions}))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/scripts/prayer/prayer_times.py b/scripts/prayer/prayer_times.py
+new file mode 100755
+index 0000000..d24f958
+--- /dev/null
++++ b/scripts/prayer/prayer_times.py
+@@ -0,0 +1,124 @@
++#!/usr/bin/env python3
++"""
++Offline Islamic prayer time calculator (astronomical, PrayTimes.org method).
++
++Usage:
++  prayer_times.py LAT LON [--fajr DEG] [--isha DEG] [--asr 1|2]
++                  [--offsets F,S,D,A,M,I] [--days N]
++
++Prints JSON for today (and following days with --days):
++  {"days": [{"date": "YYYY-MM-DD",
++             "times": {"fajr": "HH:MM", "sunrise": ..., "dhuhr": ...,
++                       "asr": ..., "maghrib": ..., "isha": ...}}, ...]}
++Times are in the system's local timezone (DST-aware via the OS).
++"""
++import argparse
++import datetime as dt
++import json
++import math
++import time
++
++ORDER = ["fajr", "sunrise", "dhuhr", "asr", "maghrib", "isha"]
++
++
++def dsin(d): return math.sin(math.radians(d))
++def dcos(d): return math.cos(math.radians(d))
++def dtan(d): return math.tan(math.radians(d))
++def darcsin(x): return math.degrees(math.asin(x))
++def darccos(x): return math.degrees(math.acos(max(-1.0, min(1.0, x))))
++def darctan2(y, x): return math.degrees(math.atan2(y, x))
++def darccot(x): return math.degrees(math.atan(1.0 / x))
++def fix(a, b): a = a - b * math.floor(a / b); return a + b if a < 0 else a
++
++
++def julian(y, m, d):
++    if m <= 2:
++        y -= 1
++        m += 12
++    a = math.floor(y / 100)
++    b = 2 - a + math.floor(a / 4)
++    return math.floor(365.25 * (y + 4716)) + math.floor(30.6001 * (m + 1)) + d + b - 1524.5
++
++
++def sun_position(jd):
++    """Return (declination, equation of time in hours)."""
++    D = jd - 2451545.0
++    g = fix(357.529 + 0.98560028 * D, 360)
++    q = fix(280.459 + 0.98564736 * D, 360)
++    L = fix(q + 1.915 * dsin(g) + 0.020 * dsin(2 * g), 360)
++    e = 23.439 - 0.00000036 * D
++    RA = darctan2(dcos(e) * dsin(L), dcos(L)) / 15
++    eqt = q / 15 - fix(RA, 24)
++    decl = darcsin(dsin(e) * dsin(L))
++    return decl, eqt
++
++
++def compute_day(date, lat, lon, tz_hours, fajr_angle, isha_angle, asr_factor):
++    jd = julian(date.year, date.month, date.day) - lon / (15 * 24)
++
++    def mid_day(t):
++        _, eqt = sun_position(jd + t)
++        return fix(12 - eqt, 24)
++
++    def sun_angle_time(angle, t, ccw=False):
++        decl, _ = sun_position(jd + t)
++        noon = mid_day(t)
++        v = (-dsin(angle) - dsin(decl) * dsin(lat)) / (dcos(decl) * dcos(lat))
++        diff = darccos(v) / 15
++        return noon + (-diff if ccw else diff)
++
++    def asr_time(factor, t):
++        decl, _ = sun_position(jd + t)
++        angle = -darccot(factor + dtan(abs(lat - decl)))
++        return sun_angle_time(angle, t)
++
++    # Initial guesses (fractions of a day), refined once
++    t = {"fajr": 5, "sunrise": 6, "dhuhr": 12, "asr": 13, "maghrib": 18, "isha": 18}
++    for _ in range(2):
++        f = {k: v / 24 for k, v in t.items()}
++        t = {
++            "fajr": sun_angle_time(fajr_angle, f["fajr"], ccw=True),
++            "sunrise": sun_angle_time(0.833, f["sunrise"], ccw=True),
++            "dhuhr": mid_day(f["dhuhr"]),
++            "asr": asr_time(asr_factor, f["asr"]),
++            "maghrib": sun_angle_time(0.833, f["maghrib"]),
++            "isha": sun_angle_time(isha_angle, f["isha"]),
++        }
++    # Convert from UTC-at-longitude to local clock time
++    return {k: v + tz_hours - lon / 15 for k, v in t.items()}
++
++
++def fmt(hours):
++    total = int(round(hours * 60)) % (24 * 60)
++    return f"{total // 60:02d}:{total % 60:02d}"
++
++
++def main():
++    p = argparse.ArgumentParser()
++    p.add_argument("lat", type=float)
++    p.add_argument("lon", type=float)
++    p.add_argument("--fajr", type=float, default=18.0)
++    p.add_argument("--isha", type=float, default=17.0)
++    p.add_argument("--asr", type=int, choices=[1, 2], default=1, help="1 = standard/Shafi'i, 2 = Hanafi")
++    p.add_argument("--offsets", default="0,0,0,0,0,0", help="minutes: fajr,sunrise,dhuhr,asr,maghrib,isha")
++    p.add_argument("--days", type=int, default=2)
++    a = p.parse_args()
++
++    offsets = [float(x) for x in a.offsets.split(",")][:6]
++    offsets += [0.0] * (6 - len(offsets))
++
++    out = []
++    today = dt.date.today()
++    for i in range(max(1, a.days)):
++        day = today + dt.timedelta(days=i)
++        # Local UTC offset for that day (handles DST where it exists)
++        noon = dt.datetime(day.year, day.month, day.day, 12)
++        tz_hours = -time.altzone / 3600 if time.localtime(noon.timestamp()).tm_isdst > 0 else -time.timezone / 3600
++        raw = compute_day(day, a.lat, a.lon, tz_hours, a.fajr, a.isha, a.asr)
++        times = {k: fmt(raw[k] + offsets[j] / 60) for j, k in enumerate(ORDER)}
++        out.append({"date": day.isoformat(), "times": times})
++    print(json.dumps({"days": out}))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/services/DesktopWidgets.qml b/services/DesktopWidgets.qml
+index c114926..05d26be 100644
+--- a/services/DesktopWidgets.qml
++++ b/services/DesktopWidgets.qml
+@@ -2,11 +2,93 @@ pragma Singleton
+ 
+ import QtQuick
+ import Quickshell
++import Quickshell.Io
+ import qs.modules.common
+ 
+ Singleton {
+     id: root
+ 
++    // ── Auto-arrange ─────────────────────────────────────────────
++    // Widgets report their on-screen size; when the wallpaper changes (or on
++    // the "widgetsArrange" shortcut) all enabled widgets are placed together on
++    // the calmest parts of the wallpaper, without overlapping each other.
++    // Not arranged: widgets pinned to an edge or that size themselves to the screen.
++    readonly property var notArranged: ["visualizer"]
++    property var sizes: ({})
++
++    function reportSize(key, w, h) {
++        if (w <= 0 || h <= 0) return;
++        const next = Object.assign({}, root.sizes);
++        next[key] = { w: Math.round(w), h: Math.round(h) };
++        root.sizes = next;
++    }
++
++    function arrange() {
++        const widgetsCfg = Config.options.background.widgets;
++        const list = [];
++        for (const key of Object.keys(root.sizes)) {
++            if (root.notArranged.includes(key)) continue;
++            const cfg = widgetsCfg[key];
++            if (!cfg || !cfg.enable) continue;
++            list.push({ key: key, w: root.sizes[key].w, h: root.sizes[key].h, x: cfg.x, y: cfg.y });
++        }
++        if (list.length === 0) return;
++
++        const bg = Config.options.background;
++        const path = /\.(mp4|webm|mkv|avi|mov)$/i.test(bg.wallpaperPath) ? bg.thumbnailPath : bg.wallpaperPath;
++        if (!path) return;
++        const screen = Quickshell.screens[0];
++        const barSpace = Appearance.sizes.barHeight + 28;
++        const barBottom = Config.options.bar.bottom;
++
++        arrangeProc.command = [
++            Quickshell.shellPath("scripts/images/arrange-widgets-venv.sh"), path,
++            "--screen-width", String(screen.width), "--screen-height", String(screen.height),
++            "--top-reserve", String(barBottom ? 24 : barSpace),
++            "--bottom-reserve", String(barBottom ? barSpace : 24),
++            "--widgets", JSON.stringify(list)
++        ];
++        arrangeProc.running = true;
++    }
++
++    Process {
++        id: arrangeProc
++        stdout: StdioCollector {
++            id: arrangeOut
++            onStreamFinished: {
++                let res;
++                try { res = JSON.parse(arrangeOut.text); } catch (e) { return; }
++                const widgetsCfg = Config.options.background.widgets;
++                for (const key of Object.keys(res.positions ?? {})) {
++                    const cfg = widgetsCfg[key];
++                    if (!cfg) continue;
++                    cfg.placementStrategy = "free"; // the arranger owns the spot now
++                    cfg.x = res.positions[key].x;
++                    cfg.y = res.positions[key].y;
++                }
++            }
++        }
++    }
++
++    // Wallpaper changed -> wait for it (and widget sizes) to settle, then arrange
++    Connections {
++        target: Config.options.background
++        function onWallpaperPathChanged() {
++            if (Config.options.background.widgets.autoArrange) arrangeDebounce.restart();
++        }
++    }
++    Timer {
++        id: arrangeDebounce
++        interval: 1500
++        onTriggered: root.arrange()
++    }
++
++    CompositorGlobalShortcut {
++        name: "widgetsArrange"
++        description: "Arrange desktop widgets on calm areas of the wallpaper"
++        onPressed: root.arrange()
++    }
++
+     readonly property var catalog: [
+         { key: "clock",       icon: "schedule",          name: Translation.tr("Clock") },
+         { key: "weather",     icon: "partly_cloudy_day", name: Translation.tr("Weather") },
+@@ -15,6 +97,8 @@ Singleton {
+         { key: "media",       icon: "music_note",        name: Translation.tr("Media") },
+         { key: "visualizer",  icon: "graphic_eq",        name: Translation.tr("Visualizer") },
+         { key: "resources",   icon: "monitor_heart",     name: Translation.tr("Resources") },
++        { key: "github",      icon: "commit",            name: Translation.tr("GitHub") },
++        { key: "prayer",      icon: "mosque",            name: Translation.tr("Prayer Times") },
+         { key: "userCard",    icon: "person",            name: Translation.tr("User Card") },
+         { key: "todo",        icon: "add_task",          name: Translation.tr("To-Do") },
+         { key: "notes",       icon: "note_stack_add",    name: Translation.tr("Notes") },
+diff --git a/services/GitHubContributions.qml b/services/GitHubContributions.qml
+new file mode 100644
+index 0000000..611d7ed
+--- /dev/null
++++ b/services/GitHubContributions.qml
+@@ -0,0 +1,99 @@
++pragma Singleton
++pragma ComponentBehavior: Bound
++
++import qs.modules.common
++import QtQuick
++import Quickshell
++import Quickshell.Io
++
++/**
++ * GitHub contribution calendar for the desktop widget.
++ * Reads the public calendar (no token) via scripts/github/contributions.py.
++ * Only polls while something consumes it (consumers > 0).
++ */
++Singleton {
++    id: root
++
++    property int consumers: 0
++    readonly property var opts: Config.options.background.widgets.github
++    readonly property string username: (opts.username ?? "").trim()
++
++    property var days: []        // [{date, count, level}] oldest -> newest
++    property int total: 0
++    property int streak: 0
++    property int longest: 0
++    property bool loading: false
++    property string error: ""
++    property date lastUpdated
++
++    property bool refreshPending: false
++
++    function refresh() {
++        if (root.username.length === 0) {
++            root.error = "Set your GitHub username";
++            return;
++        }
++        if (fetchProc.running) {
++            // A fetch is in flight (maybe for an old username): run again after it
++            root.refreshPending = true;
++            return;
++        }
++        root.loading = true;
++        // Set the command explicitly so it always uses the current username
++        fetchProc.command = ["python3", "-I", Quickshell.shellPath("scripts/github/contributions.py"), root.username];
++        fetchProc.running = true;
++    }
++
++    onUsernameChanged: {
++        // Don't show the previous account's data under the new name
++        root.days = [];
++        root.total = 0;
++        root.streak = 0;
++        root.longest = 0;
++        if (root.consumers > 0) root.refresh();
++    }
++
++    Timer {
++        interval: Math.max(5, root.opts.refreshMinutes ?? 30) * 60 * 1000
++        running: root.consumers > 0
++        repeat: true
++        triggeredOnStart: true
++        onTriggered: root.refresh()
++    }
++
++    Process {
++        id: fetchProc
++        onRunningChanged: {
++            if (!running && root.refreshPending) {
++                root.refreshPending = false;
++                root.refresh();
++            }
++        }
++        stdout: StdioCollector {
++            id: out
++            onStreamFinished: {
++                root.loading = false;
++                let data;
++                try {
++                    data = JSON.parse(out.text);
++                } catch (e) {
++                    root.error = "Could not read GitHub data";
++                    return;
++                }
++                // Ignore results for a username that is no longer configured
++                if (data.user && data.user !== root.username) return;
++                if (data.error) {
++                    // Keep the last good data on screen if a refresh fails (e.g. offline)
++                    root.error = root.days.length > 0 ? "" : data.error;
++                    return;
++                }
++                root.days = data.days;
++                root.total = data.total;
++                root.streak = data.streak;
++                root.longest = data.longest;
++                root.error = "";
++                root.lastUpdated = new Date();
++            }
++        }
++    }
++}
+diff --git a/services/PrayerTimes.qml b/services/PrayerTimes.qml
+new file mode 100644
+index 0000000..71b16a0
+--- /dev/null
++++ b/services/PrayerTimes.qml
+@@ -0,0 +1,133 @@
++pragma Singleton
++pragma ComponentBehavior: Bound
++
++import qs.modules.common
++import QtQuick
++import Quickshell
++import Quickshell.Io
++
++/**
++ * Prayer times, calculated offline by scripts/prayer/prayer_times.py from the
++ * configured coordinates (no network, location never leaves the machine).
++ * Exposes today's/tomorrow's times, the next prayer and a live countdown.
++ */
++Singleton {
++    id: root
++
++    property int consumers: 0
++    readonly property var opts: Config.options.background.widgets.prayer
++
++    readonly property var order: ["fajr", "sunrise", "dhuhr", "asr", "maghrib", "isha"]
++    readonly property var names: ({
++        fajr: "Fajr", sunrise: "Sunrise", dhuhr: "Dhuhr",
++        asr: "Asr", maghrib: "Maghrib", isha: "Isha"
++    })
++    readonly property var arabicNames: ({
++        fajr: "الفجر", sunrise: "الشروق", dhuhr: "الظهر",
++        asr: "العصر", maghrib: "المغرب", isha: "العشاء"
++    })
++
++    property var today: ({})      // { fajr: "05:54", ... }
++    property var tomorrow: ({})
++    property string computedFor: ""
++    property string error: ""
++
++    // Updated every 30 s by the ticker below
++    property date now: new Date()
++    readonly property string nextKey: _next().key
++    readonly property date nextAt: _next().at
++    readonly property int minutesLeft: Math.max(0, Math.ceil((nextAt.getTime() - now.getTime()) / 60000))
++    readonly property string countdown: {
++        const h = Math.floor(minutesLeft / 60), m = minutesLeft % 60;
++        return h > 0 ? `${h}h ${m.toString().padStart(2, "0")}m` : `${m} min`;
++    }
++
++    function _toDate(dayOffset, hhmm) {
++        const d = new Date(root.now);
++        d.setDate(d.getDate() + dayOffset);
++        const [h, m] = hhmm.split(":").map(Number);
++        d.setHours(h, m, 0, 0);
++        return d;
++    }
++    // Next actual prayer (sunrise isn't a prayer, so it's skipped)
++    function _next() {
++        for (const k of ["fajr", "dhuhr", "asr", "maghrib", "isha"]) {
++            if (!root.today[k]) continue;
++            const at = _toDate(0, root.today[k]);
++            if (at > root.now) return { key: k, at: at };
++        }
++        if (root.tomorrow.fajr) return { key: "fajr", at: _toDate(1, root.tomorrow.fajr) };
++        return { key: "", at: root.now };
++    }
++    function isPassed(key) {
++        if (!root.today[key]) return false;
++        return _toDate(0, root.today[key]) <= root.now;
++    }
++
++    function refresh() {
++        const o = root.opts;
++        fetchProc.command = [
++            "python3", "-I", Quickshell.shellPath("scripts/prayer/prayer_times.py"),
++            String(o.latitude), String(o.longitude),
++            "--fajr", String(o.fajrAngle), "--isha", String(o.ishaAngle),
++            "--asr", String(o.asrMethod), "--offsets", Array.from(o.offsets).join(","),
++            "--days", "2"
++        ];
++        fetchProc.running = true;
++    }
++
++    // Recalculate when the location/method changes
++    readonly property string settingsKey: [opts.latitude, opts.longitude, opts.fajrAngle, opts.ishaAngle, opts.asrMethod, Array.from(opts.offsets).join(",")].join("|")
++    onSettingsKeyChanged: if (root.consumers > 0) refreshDebounce.restart()
++    onConsumersChanged: if (root.consumers > 0 && root.computedFor === "") root.refresh()
++
++    Timer {
++        id: refreshDebounce
++        interval: 400
++        onTriggered: root.refresh()
++    }
++
++    // Clock tick + date rollover + prayer-start notification
++    property string lastNotified: ""
++    Timer {
++        interval: 30 * 1000
++        running: root.consumers > 0
++        repeat: true
++        triggeredOnStart: true
++        onTriggered: {
++            root.now = new Date();
++            const todayIso = Qt.formatDate(root.now, "yyyy-MM-dd");
++            if (root.computedFor !== "" && root.computedFor !== todayIso) root.refresh();
++
++            if (!root.opts.notify) return;
++            const hhmm = Qt.formatTime(root.now, "hh:mm");
++            for (const k of ["fajr", "dhuhr", "asr", "maghrib", "isha"]) {
++                const tag = todayIso + k;
++                if (root.today[k] === hhmm && root.lastNotified !== tag) {
++                    root.lastNotified = tag;
++                    Quickshell.execDetached(["notify-send", "-a", "Prayer Times", "-i", "appointment-soon",
++                        `${root.names[k]} · ${root.arabicNames[k]}`, `It's time for ${root.names[k]} (${hhmm})`]);
++                }
++            }
++        }
++    }
++
++    Process {
++        id: fetchProc
++        stdout: StdioCollector {
++            id: out
++            onStreamFinished: {
++                try {
++                    const data = JSON.parse(out.text);
++                    root.today = data.days[0].times;
++                    root.tomorrow = data.days.length > 1 ? data.days[1].times : ({});
++                    root.computedFor = data.days[0].date;
++                    root.error = "";
++                    root.now = new Date();
++                } catch (e) {
++                    root.error = "Could not calculate prayer times";
++                }
++            }
++        }
++    }
++}

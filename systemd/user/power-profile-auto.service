@@ -1,0 +1,11 @@
+[Unit]
+Description=Balanced on charger, Power Saver on battery
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/power-profile-auto.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

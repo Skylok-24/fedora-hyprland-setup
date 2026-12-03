@@ -1,0 +1,94 @@
+# fedora-hyprland-setup
+
+Make **Hyprland + [end4-pC](https://github.com/pctrade/end4-pC)** (a fork of end-4's
+[illogical-impulse](https://github.com/end-4/dots-hyprland)) a smooth daily driver on
+**Fedora Workstation** — keeping GNOME installed as a fallback.
+
+Everything here was found and fixed on a real Fedora 44 laptop (AMD Ryzen / Radeon,
+ASUS VivoBook). One script applies it all; it asks before every step, backs up what it
+edits, and can be run again safely.
+
+```bash
+git clone https://github.com/Skylok-24/fedora-hyprland-setup
+cd fedora-hyprland-setup
+./install.sh --dry-run   # see what it would do
+./install.sh             # do it (asks before each step)
+```
+
+---
+
+## What it fixes
+
+| Problem on Fedora + Hyprland | Fix |
+|---|---|
+| **File pickers, Flatpak "Show in folder", screen sharing don't work** — `xdg-desktop-portal` never starts because `graphical-session.target` isn't active (GNOME starts it, Hyprland doesn't) | A small `hyprland-session.target` started at login |
+| **~1.2 s freeze + black flash when Brave / Chrome / VS Code / Electron apps go fullscreen** (AMD GPU, native Wayland, OpenGL) | Brave & Chrome: Vulkan rendering (`--use-angle=vulkan`). VS Code & older Electron apps: XWayland (`--ozone-platform=x11`). Applied through user copies of their launchers |
+| **Videos decoded on the CPU** — Fedora's Mesa has no H.264/HEVC VA-API decoding | `mesa-va-drivers-freeworld` from RPM Fusion + GPU decoding flags for Brave/Chrome |
+| **VS Code asks for "weaker encryption"** — it can't detect the keyring under Hyprland | `"password-store": "gnome-libsecret"` in `~/.vscode/argv.json` (also set for Brave/Chrome) |
+| **USB drives don't mount automatically** | `udiskie` at login |
+| **Shell equalizer / EasyEffects toggle do nothing** | installs `easyeffects` |
+| **Laptop stays in Power Saver when plugged in** | user service: Balanced on charger, Power Saver on battery (uses Fedora's power-profiles / tuned-ppd, works in GNOME too) |
+| **Two passwords at boot** (GDM, then the Hyprland lock) | optional: GDM auto-login + end4-pC locks immediately; your lock password also unlocks the keyring |
+| Bar: no battery, no keyboard layout, no power-mode button; "update" uses `pacman` | sensible end4-pC defaults for Fedora |
+| Window animations feel slow | 0.3 s → 0.15 s |
+| ASUS laptop keys (touchpad / camera / MyASUS) do nothing | optional key bindings (auto-detected on ASUS) |
+
+## New desktop widgets for end4-pC
+
+Installed as a patch on top of end4-pC (`end4-pC/widgets-and-auto-arrange.patch`).
+Add them with **right-click on the desktop → Widgets**.
+
+- **GitHub contributions** — your contribution heatmap (last 22 weeks), yearly total,
+  current & best streak, hover a day for its count. Reads GitHub's *public* calendar:
+  no token. Set your username in `~/.config/illogical-impulse/config.json` →
+  `background.widgets.github.username`.
+- **Prayer Times** — calculated **offline** on your computer (your location never
+  leaves it): next prayer with a live countdown, all six times with Arabic names,
+  a notification at each prayer. Defaults to Makkah — set `city`, `latitude`,
+  `longitude` under `background.widgets.prayer`. Method angles and per-prayer minute
+  `offsets` are configurable to match your local mosque.
+- **Auto-arrange** — when you change the wallpaper, all widgets move onto the calmest
+  parts of the image (away from people/subjects), without overlapping each other or the
+  bar. Also on **Ctrl+Super+W**. Turn off with `background.widgets.autoArrange: false`.
+
+## Requirements
+
+1. **Fedora Workstation** (tested on 44).
+2. **Hyprland + illogical-impulse**, installed with end-4's installer:
+   ```bash
+   git clone https://github.com/end-4/dots-hyprland && cd dots-hyprland && ./setup install
+   ```
+3. **end4-pC** in `~/.config/quickshell/end4-pC`, set as the shell
+   (see the [end4-pC README](https://github.com/pctrade/end4-pC#-installation)).
+4. **RPM Fusion** enabled for the video driver: https://rpmfusion.org/Configuration
+
+## What the installer touches
+
+- `~/.config/hypr/custom/*.lua` — only *adds* blocks between
+  `-- >>> fedora-hyprland-setup: …` markers (delete a block to undo it)
+- `~/.config/systemd/user/` — `hyprland-session.target`, `power-profile-auto.service`
+- `~/.local/bin/power-profile-auto.sh`
+- `~/.local/share/applications/` — user copies of Brave / Chrome / VS Code / Excalidraw
+  launchers with extra flags (delete them to go back to the originals)
+- `~/.vscode/argv.json`, `~/.config/illogical-impulse/config.json` — backed up first
+  (`*.bak-<date>`)
+- `~/.config/quickshell/end4-pC` — the widget patch (`git apply`)
+- with `sudo`: `dnf` packages, and (only if you choose it) `/etc/gdm/custom.conf`
+
+## Tips
+
+- If another Electron app freezes on fullscreen, test it with
+  `--use-angle=vulkan` (check its terminal output for *"GPU process exited"* — if the GPU
+  process crashes, use `--ozone-platform=x11` instead).
+- Don't remove GNOME: Hyprland uses some of its parts (keyring, portal, Nautilus), and it's
+  your fallback if an update breaks Hyprland. It costs nothing while you're in Hyprland.
+
+## Credits
+
+- [end-4/dots-hyprland](https://github.com/end-4/dots-hyprland) (illogical-impulse)
+- [pctrade/end4-pC](https://github.com/pctrade/end4-pC)
+- Prayer-time math follows the public [PrayTimes.org](http://praytimes.org) method.
+
+## License
+
+GPL-3.0 — the widget patch is derived from end4-pC, which is GPL-3.0. See [LICENSE](LICENSE).

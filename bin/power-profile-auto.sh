@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Switch power profile automatically:
+#   charger plugged in  -> balanced
+#   on battery          -> power-saver
+# Runs as a systemd user service (power-profile-auto.service).
+
+set -u
+
+apply() {
+    local on_battery profile
+    on_battery=$(busctl get-property org.freedesktop.UPower /org/freedesktop/UPower \
+        org.freedesktop.UPower OnBattery 2>/dev/null | awk '{print $2}')
+    case "$on_battery" in
+        true)  profile="power-saver" ;;
+        false) profile="balanced" ;;
+        *)     return ;;
+    esac
+    busctl set-property net.hadess.PowerProfiles /net/hadess/PowerProfiles \
+        net.hadess.PowerProfiles ActiveProfile s "$profile" \
+        && echo "OnBattery=$on_battery -> $profile"
+}
+
+apply
+
+# React each time UPower reports the OnBattery property changing
+gdbus monitor --system --dest org.freedesktop.UPower --object-path /org/freedesktop/UPower |
+while read -r line; do
+    if [[ "$line" == *"'OnBattery'"* ]]; then
+        apply
+    fi
+done
