@@ -15,6 +15,22 @@ cd fedora-hyprland-setup
 ./install.sh             # do it (asks before each step)
 ```
 
+## Screenshots
+
+![Desktop with the floating bar, Prayer Times and GitHub contributions widgets](docs/screenshots/desktop.jpg)
+
+**Auto-arrange:** change the wallpaper and the widgets move to its calm areas — and recolor to match.
+
+![The same widgets placed differently on two wallpapers](docs/screenshots/auto-arrange.jpg)
+
+| Prayer Times (offline) | GitHub contributions |
+|:---:|:---:|
+| ![Prayer Times widget](docs/screenshots/prayer-widget.png) | ![GitHub contributions widget](docs/screenshots/github-widget.png) |
+
+Floating bar with battery, keyboard layout and power-mode button:
+
+![Top bar](docs/screenshots/bar.png)
+
 ---
 
 ## What it fixes
@@ -88,6 +104,8 @@ Add them with **right-click on the desktop → Widgets**.
 - [end-4/dots-hyprland](https://github.com/end-4/dots-hyprland) (illogical-impulse)
 - [pctrade/end4-pC](https://github.com/pctrade/end4-pC)
 - Prayer-time math follows the public [PrayTimes.org](http://praytimes.org) method.
+- Wallpapers in the screenshots: "Sheet" and "Glass Chip" from
+  [GNOME Backgrounds](https://gitlab.gnome.org/GNOME/gnome-backgrounds), CC BY-SA 3.0.
 
 ## License
 
