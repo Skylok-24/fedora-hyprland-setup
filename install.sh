@@ -45,6 +45,38 @@ ask() {
 
 backup() { [[ -e $1 ]] && run cp -a "$1" "$1.bak-$STAMP" || true; }
 
+# Laptop or desktop? (battery indicator / power-mode switching only make sense with a battery)
+has_battery() { grep -qx Battery /sys/class/power_supply/*/type 2>/dev/null; }
+
+# Keyboard layouts set in GNOME (or localectl), printed as "layouts|variants", e.g. "fr,ara|azerty,azerty"
+detect_keyboard() {
+    local src
+    src=$(gsettings get org.gnome.desktop.input-sources sources 2>/dev/null || true)
+    python3 -I - "$src" <<'PY'
+import re, subprocess, sys
+layouts, variants = [], []
+for source in re.findall(r"\('xkb', '([^']+)'\)", sys.argv[1]):
+    layout, _, variant = source.partition("+")
+    layouts.append(layout); variants.append(variant)
+if not layouts:
+    out = subprocess.run(["localectl", "status"], capture_output=True, text=True).stdout
+    m = re.search(r"X11 Layout: (\S+)", out)
+    if m:
+        layouts = m.group(1).split(",")
+        v = re.search(r"X11 Variant: (\S+)", out)
+        variants = v.group(1).split(",") if v else []
+        variants += [""] * (len(layouts) - len(variants))
+if layouts:
+    print(",".join(layouts) + "|" + ",".join(variants))
+PY
+}
+
+# Current keyboard layout in end4-pC's settings (empty if not set yet)
+ii_kb_layout() {
+    [[ -f $II_CONFIG ]] || return 0
+    python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("hyprland",{}).get("input",{}).get("kbLayout",""))' "$II_CONFIG"
+}
+
 # add_snippet <target file> <name> <snippet file>: append once, between markers
 add_snippet() {
     local target=$1 name=$2 src=$3
@@ -78,9 +110,10 @@ ii_config() {
     (( DRY )) && { info "[dry-run] would update $II_CONFIG: $1"; return 0; }
     backup "$II_CONFIG"
     python3 -I - "$II_CONFIG" "$1" <<'PY'
-import json, sys
+import glob, json, sys
 path, what = sys.argv[1], sys.argv[2]
 d = json.load(open(path))
+has_battery = any(open(f).read().strip() == "Battery" for f in glob.glob("/sys/class/power_supply/*/type"))
 def ensure(o, *keys):
     for k in keys: o = o.setdefault(k, {})
     return o
@@ -89,9 +122,15 @@ if what == "tweaks":
     ensure(d, "background")["hideWhenFullscreen"] = False
     ensure(d, "bar", "utilButtons")["showPerformanceProfileToggle"] = True
     right = ensure(d, "bar", "layouts").setdefault("rightLayout", ["sysTray", "utilButtons", "systemIcons", "powerButton"])
-    for key, before in (("batteryIndicator", "powerButton"), ("hyprlandXkbIndicator", "batteryIndicator")):
+    wanted = (("batteryIndicator", "powerButton"),) if has_battery else ()
+    wanted += (("hyprlandXkbIndicator", "batteryIndicator" if has_battery else "powerButton"),)
+    for key, before in wanted:
         if key not in right:
             right.insert(right.index(before) if before in right else len(right), key)
+    if not has_battery and "batteryIndicator" in right:
+        right.remove("batteryIndicator")   # desktop PC: it would show a red "0"
+elif what.startswith("kblayout="):
+    ensure(d, "hyprland", "input")["kbLayout"] = what.split("=", 1)[1]
 elif what == "lock-on-startup":
     ensure(d, "lock")["launchOnStartup"] = True
 json.dump(d, open(path, "w"), indent=2, ensure_ascii=False)
@@ -138,7 +177,13 @@ echo
 
 # ── 3. power profiles ──────────────────────────────────────────────────────
 bold "3. Automatic power mode: Balanced on charger, Power Saver on battery"
-if ask "Apply?" y; then
+if ! has_battery; then
+    info "No battery found (desktop PC): skipped."
+    if systemctl --user is-enabled power-profile-auto.service >/dev/null 2>&1; then
+        run systemctl --user disable --now power-profile-auto.service
+        ok "turned off power-profile-auto (left over from an earlier run)"
+    fi
+elif ask "Apply?" y; then
     run mkdir -p "$HOME/.local/bin" "$HOME/.config/systemd/user"
     run install -m 755 "$REPO_DIR/bin/power-profile-auto.sh" "$HOME/.local/bin/power-profile-auto.sh"
     run cp "$REPO_DIR/systemd/user/power-profile-auto.service" "$HOME/.config/systemd/user/"
@@ -153,7 +198,7 @@ ask "USB auto-mount at login (udiskie)?" y && add_snippet "$HYPR_CUSTOM/execs.lu
 ask "Faster window animations (0.3 s -> 0.15 s)?" y && add_snippet "$HYPR_CUSTOM/general.lua" "animations" "$REPO_DIR/hypr/custom/animations.snippet.lua"
 ask "Shortcuts: SUPER+Esc = settings, CTRL+SUPER+W = arrange widgets?" y && add_snippet "$HYPR_CUSTOM/keybinds.lua" "keybinds" "$REPO_DIR/hypr/custom/keybinds.snippet.lua"
 vendor=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)
-asus_default=n; [[ $vendor == *ASUS* ]] && asus_default=y
+asus_default=n; [[ $vendor == *ASUS* ]] && has_battery && asus_default=y   # ASUS laptops, not ASUS motherboards
 if ask "ASUS laptop keys (touchpad / camera / MyASUS)? [detected vendor: ${vendor:-unknown}]" $asus_default; then
     run mkdir -p "$HYPR_CUSTOM/scripts"
     run install -m 755 "$REPO_DIR/hypr/custom/scripts/touchpad-toggle.sh" "$REPO_DIR/hypr/custom/scripts/camera-toggle.sh" "$HYPR_CUSTOM/scripts/"
@@ -222,7 +267,7 @@ if [[ -d $SHELL_DIR ]]; then
     ask "Tweaks: dnf for updates, battery + keyboard layout + power mode in the bar, no black flash on fullscreen?" y \
         && ii_config tweaks || true
     info "Widgets: GitHub contributions, Prayer Times (desktop + bar), auto-arrange,"
-    info "and a charge-limit button on the bar's battery icon"
+    info "a charge-limit button on the bar's battery icon, Pinterest wallpapers + Wallhaven search fix"
     if ask "Install the end4-pC additions?" y; then
         patch="$REPO_DIR/end4-pC/widgets-and-auto-arrange.patch"
         rel="end4-pC/widgets-and-auto-arrange.patch"
@@ -249,6 +294,31 @@ if [[ -d $SHELL_DIR ]]; then
                 rm -f "$old"
             done
             (( upgraded )) || warn "the patch doesn't apply to your end4-pC version (update end4-pC or open an issue)"
+        fi
+    fi
+
+    # Keyboard layout. end4-pC rewrites hypr/hyprland/shellOverrides/main.lua from its own
+    # setting (hyprland.input.kbLayout, default "us") every time it starts, so the layout has
+    # to be set there, not in the Hyprland config, or it goes back to US after a reboot.
+    kb=$(detect_keyboard || true)
+    kb_layouts=${kb%%|*} kb_variants=${kb#*|}
+    current_kb=$(ii_kb_layout)
+    if [[ -n $kb && $kb_layouts != us && ( -z $current_kb || $current_kb == us ) && -f $II_CONFIG ]]; then
+        info "Hyprland uses a US keyboard; your GNOME layout is: $kb_layouts ${kb_variants:+(variant $kb_variants)}"
+        if ask "Use the same keyboard layout in Hyprland?" y; then
+            ii_config "kblayout=$kb_layouts"
+            # Variants/options go in custom/general.lua (end4-pC doesn't manage them).
+            if [[ ${kb_variants//,/} != "" || $kb_layouts == *,* ]]; then
+                opts=""; [[ $kb_layouts == *,* ]] && opts=', kb_options = "grp:alt_shift_toggle"'
+                tmp=$(mktemp)
+                echo "hl.config({ input = { kb_variant = \"$kb_variants\"$opts } })" > "$tmp"
+                add_snippet "$HYPR_CUSTOM/general.lua" "keyboard" "$tmp"; rm -f "$tmp"
+                [[ $kb_layouts == *,* ]] && info "Switch layouts with Alt+Shift."
+            fi
+            # Apply now too, so layout and variants match until end4-pC rewrites the file itself.
+            overrides="$HOME/.config/hypr/hyprland/shellOverrides/main.lua"
+            [[ -f $overrides ]] && run sed -i "s/kb_layout = \"[^\"]*\"/kb_layout = \"$kb_layouts\"/" "$overrides"
+            [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && run hyprctl reload >/dev/null || true
         fi
     fi
 fi

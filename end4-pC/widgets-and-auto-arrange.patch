@@ -1,5 +1,5 @@
 diff --git a/modules/common/Config.qml b/modules/common/Config.qml
-index 98f73f4..0783963 100644
+index 98f73f4..81b8813 100644
 --- a/modules/common/Config.qml
 +++ b/modules/common/Config.qml
 @@ -290,6 +290,8 @@ Singleton {
@@ -47,6 +47,14 @@ index 98f73f4..0783963 100644
                      property JsonObject timers: JsonObject {
                          property bool enable: false
                          property string placementStrategy: "free"
+@@ -1032,6 +1063,7 @@ Singleton {
+                 property string wallhavenCategories: "111"
+                 property string wallhavenPurity: "100"
+                 property string wallhavenSorting: "relevance"
++                property list<string> pinterestBoards: [] // "user/board" boards for the Pinterest source
+                 property string wallhavenOrder: "desc"
+                 property string wallhavenRatios: ""
+                 property string wallhavenColors: ""
 diff --git a/modules/ii/background/WidgetsLoader.qml b/modules/ii/background/WidgetsLoader.qml
 index 7babb8b..7f3f59a 100644
 --- a/modules/ii/background/WidgetsLoader.qml
@@ -878,6 +886,58 @@ index 943ecc8..a5ce1aa 100644
          { id: "liveWallpaper",     name: Translation.tr("Live wallpaper"),        icon: "play_pause" },
          { id: "media",             name: Translation.tr("Media"),                icon: "music_note" },
          { id: "resources",         name: Translation.tr("Resources"),            icon: "empty_dashboard" },
+diff --git a/modules/ii/wallpaperSelector/OnlineWallpaperGrid.qml b/modules/ii/wallpaperSelector/OnlineWallpaperGrid.qml
+index b878c00..3f14f72 100644
+--- a/modules/ii/wallpaperSelector/OnlineWallpaperGrid.qml
++++ b/modules/ii/wallpaperSelector/OnlineWallpaperGrid.qml
+@@ -90,6 +90,8 @@ Item {
+         }
+         function onFetchError(message) {
+             console.log("[OnlineWallpaperGrid] Error:", message)
++            if (OnlineWallpapers.provider === "pinterest")
++                Quickshell.execDetached(["notify-send", "-a", "Wallpaper Selector", "Pinterest", message])
+         }
+     }
+ 
+diff --git a/modules/ii/wallpaperSelector/WallpaperSelectorContent.qml b/modules/ii/wallpaperSelector/WallpaperSelectorContent.qml
+index dbf07f2..273e6f7 100644
+--- a/modules/ii/wallpaperSelector/WallpaperSelectorContent.qml
++++ b/modules/ii/wallpaperSelector/WallpaperSelectorContent.qml
+@@ -276,7 +276,7 @@ MouseArea {
+ 
+                     Toolbar {
+                         anchors.centerIn: parent
+-                        visible: root.source !== "blapples" && root.source !== "naive" && root.source !== "wallhaven"
++                        visible: root.source !== "blapples" && root.source !== "naive" && root.source !== "wallhaven" && root.source !== "pinterest"
+                         colBackground: Appearance.colors.colLayer1
+                         outerShadow: true
+                         glass: true
+@@ -321,7 +321,7 @@ MouseArea {
+                         }
+ 
+                         Loader {
+-                            active: root.source !== "local" && root.source !== "blapples" && root.source !== "naive" && root.source !== "wallhaven"
++                            active: root.source !== "local" && root.source !== "blapples" && root.source !== "naive" && root.source !== "wallhaven" && root.source !== "pinterest"
+                             visible: active
+                             sourceComponent: RowLayout {
+                                 spacing: 4
+@@ -397,6 +397,7 @@ MouseArea {
+                                 { value: "wallhaven", displayName: Translation.tr("Wallhaven") },
+                                 { value: "blapples",  displayName: Translation.tr("Blapples") },
+                                 { value: "naive",     displayName: Translation.tr("NA-ive") },
++                                { value: "pinterest", displayName: Translation.tr("Pinterest") },
+                                 { value: "unsplash",  displayName: Translation.tr("Unsplash") },
+                                 { value: "pexels",    displayName: Translation.tr("Pexels") },
+                             ]
+@@ -711,7 +712,7 @@ MouseArea {
+                                         OnlineWallpapers.query = text
+                                     }
+                                     Component.onDestruction: if (root.activeFilterField === onlineSearchField) root.activeFilterField = null
+-                                    placeholderText: Translation.tr("Search online wallpapers")
++                                    placeholderText: root.source === "pinterest" ? Translation.tr("Board link (pinterest.com/name/board) or words") : Translation.tr("Search online wallpapers")
+                                     clip: true
+                                     font.pixelSize: Appearance.font.pixelSize.small
+                                     onTextChanged: OnlineWallpapers.query = text
 diff --git a/scripts/github/contributions.py b/scripts/github/contributions.py
 new file mode 100755
 index 0000000..2e6b2e9
@@ -1220,6 +1280,154 @@ index 0000000..d24f958
 +
 +if __name__ == "__main__":
 +    main()
+diff --git a/scripts/wallpapers/pinterest-boards.py b/scripts/wallpapers/pinterest-boards.py
+new file mode 100755
+index 0000000..6fada41
+--- /dev/null
++++ b/scripts/wallpapers/pinterest-boards.py
+@@ -0,0 +1,142 @@
++#!/usr/bin/env python3
++"""Wallpapers from Pinterest boards, through Pinterest's public RSS feeds (no login, no scraping).
++
++usage: pinterest-boards.py <query> <board> [<board> ...]
++  board  "user/board", "user" (all of a user's recent pins) or a pinterest.com link
++  query  words that must all appear in a pin's title/description ("" = every pin)
++
++Prints one JSON object per line (same shape the selector's local streams use):
++  {"id", "filename", "title", "thumbnail", "full", "resolution", "link", "board"}
++Only landscape images (width/height >= 1.3) are printed, at the largest size Pinterest serves.
++"""
++import html
++import json
++import re
++import struct
++import sys
++import urllib.request
++from concurrent.futures import ThreadPoolExecutor
++from xml.etree import ElementTree
++
++UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) end4-pC wallpaper selector"}
++SIZES = ("originals", "1200x", "736x")
++MIN_RATIO = 1.3
++MIN_WIDTH = 1200
++
++
++def feed_url(board):
++    b = board.strip()
++    b = re.sub(r"^(https?://)?([a-z]{2,3}\.)?(www\.)?pinterest\.[a-z.]+/", "", b, flags=re.I)
++    b = b.split("?")[0].strip("/")
++    if b.endswith(".rss"):
++        b = b[:-4]
++    if not b:
++        return None, None
++    parts = b.split("/")
++    url = f"https://www.pinterest.com/{parts[0]}/feed.rss" if len(parts) == 1 \
++        else f"https://www.pinterest.com/{parts[0]}/{parts[1]}.rss"
++    return url, "/".join(parts[:2])
++
++
++def get(url, rng=None, timeout=15):
++    req = urllib.request.Request(url, headers=dict(UA, **({"Range": rng} if rng else {})))
++    with urllib.request.urlopen(req, timeout=timeout) as r:
++        return r.read()
++
++
++def image_size(data):
++    """(width, height) from the first bytes of a JPEG / PNG / WebP / GIF, or None."""
++    if data[:8] == b"\x89PNG\r\n\x1a\n":
++        return struct.unpack(">II", data[16:24])
++    if data[:6] in (b"GIF87a", b"GIF89a"):
++        return struct.unpack("<HH", data[6:10])
++    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
++        c = data[12:16]
++        if c == b"VP8X":
++            return (int.from_bytes(data[24:27], "little") + 1, int.from_bytes(data[27:30], "little") + 1)
++        if c == b"VP8 ":
++            w, h = struct.unpack("<HH", data[26:30]); return (w & 0x3FFF, h & 0x3FFF)
++        if c == b"VP8L":
++            b = int.from_bytes(data[21:25], "little"); return ((b & 0x3FFF) + 1, ((b >> 14) & 0x3FFF) + 1)
++    if data[:2] == b"\xff\xd8":
++        i = 2
++        while i + 9 < len(data):
++            if data[i] != 0xFF:
++                i += 1; continue
++            m = data[i + 1]
++            if m in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
++                h, w = struct.unpack(">HH", data[i + 5:i + 9]); return (w, h)
++            if m in (0xD8, 0x01) or 0xD0 <= m <= 0xD7:
++                i += 2; continue
++            i += 2 + struct.unpack(">H", data[i + 2:i + 4])[0]
++    return None
++
++
++def best_image(thumb):
++    """Largest available version of a pin image: (url, width, height) or None."""
++    m = re.match(r"(https://i\.pinimg\.com/)[^/]+(/.+)", thumb)
++    if not m:
++        return None
++    for size in SIZES:
++        url = f"{m.group(1)}{size}{m.group(2)}"
++        try:
++            dims = image_size(get(url, rng="bytes=0-131071"))
++        except Exception:
++            continue
++        if dims:
++            return url, dims[0], dims[1]
++    return None
++
++
++def pins(board):
++    url, name = feed_url(board)
++    if not url:
++        return []
++    root = ElementTree.fromstring(get(url))
++    out = []
++    for item in root.iter("item"):
++        desc_html = item.findtext("description") or ""
++        img = re.search(r'src="(https://i\.pinimg\.com/[^"]+)"', html.unescape(desc_html))
++        if not img:
++            continue
++        text = re.sub(r"<[^>]+>", " ", html.unescape(desc_html))
++        title = (item.findtext("title") or "").strip()
++        link = (item.findtext("link") or "").strip()
++        pin_id = re.search(r"/pin/(\d+)", link)
++        out.append({"thumb": img.group(1), "title": title, "text": f"{title} {text}",
++                    "link": link, "id": pin_id.group(1) if pin_id else img.group(1).split("/")[-1].split(".")[0],
++                    "board": name})
++    return out
++
++
++def main():
++    query = sys.argv[1].lower().split() if len(sys.argv) > 1 else []
++    boards = sys.argv[2:]
++    seen, candidates = set(), []
++    with ThreadPoolExecutor(8) as ex:
++        for result in ex.map(lambda b: (b, pins(b)) if b else (b, []), boards):
++            board, items = result
++            for p in items:
++                if p["id"] in seen:
++                    continue
++                if all(w in p["text"].lower() for w in query):
++                    seen.add(p["id"]); candidates.append(p)
++        for p, best in zip(candidates, ex.map(lambda p: best_image(p["thumb"]), candidates)):
++            if not best:
++                continue
++            full, w, h = best
++            if h == 0 or w / h < MIN_RATIO or w < MIN_WIDTH:
++                continue
++            ext = full.rsplit(".", 1)[-1].split("?")[0].lower()
++            print(json.dumps({
++                "id": p["id"], "filename": f"pinterest-{p['id']}.{ext}", "title": p["title"] or p["board"],
++                "thumbnail": re.sub(r"pinimg\.com/[^/]+/", "pinimg.com/474x/", p["thumb"]),
++                "full": full, "resolution": f"{w}x{h}", "link": p["link"], "board": p["board"],
++            }, ensure_ascii=False), flush=True)
++
++
++if __name__ == "__main__":
++    try:
++        main()
++    except urllib.error.HTTPError as e:
++        print(f"pinterest: HTTP {e.code} for {e.url}", file=sys.stderr); sys.exit(2)
 diff --git a/services/Battery.qml b/services/Battery.qml
 index 83a3f1e..0596bdc 100644
 --- a/services/Battery.qml
@@ -1498,6 +1706,149 @@ index 0000000..611d7ed
 +        }
 +    }
 +}
+diff --git a/services/OnlineWallpapers.qml b/services/OnlineWallpapers.qml
+index 0abe658..f516f80 100644
+--- a/services/OnlineWallpapers.qml
++++ b/services/OnlineWallpapers.qml
+@@ -24,6 +24,16 @@ Singleton {
+ 
+     property var _naiveFullResults: []
+     property var _blapplesFullResults: []
++    property var _pinterestFullResults: []
++
++    // naive / blapples / pinterest: the whole list is fetched once and paged locally
++    function _isLocalStream() {
++        return root.provider === "naive" || root.provider === "blapples" || root.provider === "pinterest";
++    }
++    function _localFull() {
++        return root.provider === "naive" ? root._naiveFullResults
++             : root.provider === "pinterest" ? root._pinterestFullResults : root._blapplesFullResults;
++    }
+     property int localPageSize: 24
+ 
+     signal fetched()
+@@ -82,8 +92,8 @@ Singleton {
+     function nextPage() {
+         if (root.loading) return;
+ 
+-        if (root.provider === "naive" || root.provider === "blapples") {
+-            const full = root.provider === "naive" ? root._naiveFullResults : root._blapplesFullResults;
++        if (root._isLocalStream()) {
++            const full = root._localFull();
+             if (root.page * root.localPageSize >= full.length) return;
+             root.page += 1;
+             root.appending = true;
+@@ -101,8 +111,8 @@ Singleton {
+     function prevPage() {
+         if (root.loading || root.page <= 1) return;
+ 
+-        if (root.provider === "naive" || root.provider === "blapples") {
+-            const full = root.provider === "naive" ? root._naiveFullResults : root._blapplesFullResults;
++        if (root._isLocalStream()) {
++            const full = root._localFull();
+             root.page -= 1;
+             root.appending = false;
+             root.results = full.slice(0, root.page * root.localPageSize);
+@@ -125,14 +135,16 @@ Singleton {
+             _fetchBlapples();
+         } else if (root.provider === "naive") {
+             _fetchNaive();
++        } else if (root.provider === "pinterest") {
++            _fetchPinterest();
+         }
+     }
+ 
+     function goToPage(n) {
+         root.page = n;
+ 
+-        if (root.provider === "naive" || root.provider === "blapples") {
+-            const full = root.provider === "naive" ? root._naiveFullResults : root._blapplesFullResults;
++        if (root._isLocalStream()) {
++            const full = root._localFull();
+             root.appending = false;
+             root.results = full.slice(0, root.page * root.localPageSize);
+             return;
+@@ -148,7 +160,11 @@ Singleton {
+         const q        = root.query.length > 0 ? `&q=${encodeURIComponent(root.query)}` : ""; 
+         const seedParam = root.seed.length > 0 ? `&seed=${root.seed}` : "";
+ 
+-        const url = `https://wallhaven.cc/api/v1/search?sorting=random&purity=${purity}&categories=100&ratios=16x9&atleast=${res}&page=${root.page}${seedParam}${q}${apikey}`;
++        // Wallhaven categories bits: general / anime / people. A keyword search looks in general +
++        // anime (most fan wallpapers, e.g. "one piece", are tagged anime); random uses root.category.
++        const cats     = root.query.length > 0 ? "110"
++                       : ({ "general": "100", "anime": "010", "people": "001" })[root.category] ?? "100";
++        const url = `https://wallhaven.cc/api/v1/search?sorting=random&purity=${purity}&categories=${cats}&ratios=16x9&atleast=${res}&page=${root.page}${seedParam}${q}${apikey}`;
+ 
+         fetchProc.provider = "wallhaven";
+         fetchProc.command = ["curl", "-s", url];
+@@ -184,6 +200,56 @@ Singleton {
+         _startLocalStream("naive", root.naiveJsonUrl);
+     }
+ 
++    // ─── Pinterest (public board RSS feeds) ───
++    // Typing a board link ("pinterest.com/user/board" or "user/board") loads that board and saves it;
++    // typing words searches the titles/descriptions of all saved boards.
++    function _fetchPinterest() {
++        const q = root.query.trim();
++        const boardLike = /pinterest\./i.test(q) || /^[\w.-]+\/[\w.-]+\/?$/.test(q);
++        let boards = Array.from(Config.options.wallpaperSelector.pinterestBoards ?? []);
++        let words = q;
++        if (boardLike) {
++            const b = q.replace(/^(https?:\/\/)?([a-z]{2,3}\.)?(www\.)?pinterest\.[a-z.]+\//i, "")
++                       .split("?")[0].replace(/^\/+|\/+$/g, "").split("/").slice(0, 2).join("/");
++            if (b.length > 0 && !boards.includes(b)) {
++                boards.push(b);
++                Config.options.wallpaperSelector.pinterestBoards = boards;
++            }
++            boards = [b];
++            words = "";
++        }
++        if (boards.length === 0) {
++            root.loading = false;
++            root.results = [];
++            root.fetchError(Translation.tr("Type a Pinterest board link first, e.g. pinterest.com/name/wallpapers"));
++            return;
++        }
++        streamProc.provider = "pinterest";
++        streamProc.items = [];
++        root._pinterestFullResults = streamProc.items;
++        streamProc.command = ["python3", "-I", Quickshell.shellPath("scripts/wallpapers/pinterest-boards.py"), words, ...boards];
++        streamProc.running = true;
++    }
++
++    function _mapPinterest(item) {
++        const dims = String(item.resolution ?? "").split("x");
++        return {
++            id:               String(item.id),
++            thumb:            String(item.thumbnail),
++            full:             String(item.full),
++            provider:         "pinterest",
++            title:            String(item.title ?? ""),
++            author:           String(item.board ?? ""),
++            authorUrl:        String(item.link ?? ""),
++            likes:            0,
++            width:            parseInt(dims[0], 10) || 0,
++            height:           parseInt(dims[1], 10) || 0,
++            avgColor:         "",
++            colorGroups:      [],
++            downloadLocation: "",
++        };
++    }
++
+     function _startLocalStream(provider, url) {
+         streamProc.provider = provider;
+         streamProc.items = [];
+@@ -352,6 +418,10 @@ Singleton {
+             onRead: line => {
+                 try {
+                     const raw = JSON.parse(line);
++                    if (streamProc.provider === "pinterest") {   // the script already filtered by the words
++                        root._pushLocalItem(root._mapPinterest(raw));
++                        return;
++                    }
+                     if (!root._matchesLocalFilters(raw)) return;
+                     root._pushLocalItem(streamProc.provider === "naive" ? root._mapNaive(raw) : root._mapBlapples(raw));
+                 } catch (e) {}
 diff --git a/services/PrayerTimes.qml b/services/PrayerTimes.qml
 new file mode 100644
 index 0000000..71b16a0

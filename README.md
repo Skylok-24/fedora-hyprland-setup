@@ -43,9 +43,10 @@ Floating bar with battery, keyboard layout and power-mode button:
 | **VS Code asks for "weaker encryption"** — it can't detect the keyring under Hyprland | `"password-store": "gnome-libsecret"` in `~/.vscode/argv.json` (also set for Brave/Chrome) |
 | **USB drives don't mount automatically** | `udiskie` at login |
 | **Shell equalizer / EasyEffects toggle do nothing** | installs `easyeffects` |
-| **Laptop stays in Power Saver when plugged in** | user service: Balanced on charger, Power Saver on battery (uses Fedora's power-profiles / tuned-ppd, works in GNOME too) |
+| **Laptop stays in Power Saver when plugged in** | user service: Balanced on charger, Power Saver on battery (uses Fedora's power-profiles / tuned-ppd, works in GNOME too). Skipped on desktop PCs |
+| **Keyboard goes back to US after every reboot** (red *Invalid keyboard layout* bar) — end4-pC rewrites the layout from its own setting each time it starts | uses your GNOME layouts (e.g. French + Arabic AZERTY) in end4-pC's setting, variants in `custom/general.lua`; Alt+Shift switches |
 | **Two passwords at boot** (GDM, then the Hyprland lock) | optional: GDM auto-login + end4-pC locks immediately; your lock password also unlocks the keyring |
-| Bar: no battery, no keyboard layout, no power-mode button; "update" uses `pacman` | sensible end4-pC defaults for Fedora |
+| Bar: no battery, no keyboard layout, no power-mode button; "update" uses `pacman` | sensible end4-pC defaults for Fedora (battery only on laptops — on a desktop it shows a red "0") |
 | Window animations feel slow | 0.3 s → 0.15 s |
 | ASUS laptop keys (touchpad / camera / MyASUS) do nothing | optional key bindings (auto-detected on ASUS) |
 | No quick way to stop charging at 80% (battery health) | **click the battery icon in the bar** to switch between an 80% charge limit and full 100% (uses UPower's charge threshold — no root, shared with GNOME's "Preserve Battery Health"; only on laptops whose firmware supports it) |
@@ -74,6 +75,14 @@ Add desktop widgets with **right-click on the desktop → Widgets**; add bar wid
 - **Auto-arrange** — when you change the wallpaper, all widgets move onto the calmest
   parts of the image (away from people/subjects), without overlapping each other or the
   bar. Also on **Ctrl+Super+W**. Turn off with `background.widgets.autoArrange: false`.
+- **Pinterest wallpapers** — a "Pinterest" source in the wallpaper selector (Ctrl+Super+T).
+  Type a board link once (`pinterest.com/name/board`) and it's saved
+  (`wallpaperSelector.pinterestBoards`); then type words to search the titles and
+  descriptions of all saved boards. Uses Pinterest's public board RSS feeds (no login, no
+  scraping), so it shows each board's latest 25 pins; only landscape images ≥ 1200 px wide,
+  at the largest size Pinterest serves. Free-text search of all of Pinterest isn't possible.
+- **Wallhaven search fix** — keyword searches now look in the General **and Anime**
+  categories (end4-pC only searched General: "one piece" found 14 wallpapers instead of 525).
 
 ## Requirements
 
@@ -82,12 +91,18 @@ Add desktop widgets with **right-click on the desktop → Widgets**; add bar wid
    ```bash
    git clone https://github.com/end-4/dots-hyprland && cd dots-hyprland && ./setup install
    ```
-3. **end4-pC** in `~/.config/quickshell/end4-pC`, set as the shell
+   If it stops with *"Status code: OUTDATED"*, compare the two commit lists it links to. When the
+   only newer `dist-arch` changes are Arch package bumps (as with the Quickshell version bumps in
+   late 2026), run `./setup install --ignore-outdate`.
+3. **end4-pC** in `~/.config/quickshell/end4-pC`, cloned **after** step 2 (end-4's installer
+   replaces `~/.config/quickshell` and deletes anything else in it), set as the shell
    (see the [end4-pC README](https://github.com/pctrade/end4-pC#-installation)).
 4. **RPM Fusion** enabled for the video driver: https://rpmfusion.org/Configuration
 
 ## What the installer touches
 
+- `~/.config/hypr/hyprland/shellOverrides/main.lua` — only the `kb_layout` line, and only if you
+  accept the keyboard step (end4-pC manages this file and writes the same value)
 - `~/.config/hypr/custom/*.lua` — only *adds* blocks between
   `-- >>> fedora-hyprland-setup: …` markers (delete a block to undo it)
 - `~/.config/systemd/user/` — `hyprland-session.target`, `power-profile-auto.service`
