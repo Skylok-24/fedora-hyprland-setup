@@ -48,11 +48,13 @@ Floating bar with battery, keyboard layout and power-mode button:
 | Bar: no battery, no keyboard layout, no power-mode button; "update" uses `pacman` | sensible end4-pC defaults for Fedora |
 | Window animations feel slow | 0.3 s → 0.15 s |
 | ASUS laptop keys (touchpad / camera / MyASUS) do nothing | optional key bindings (auto-detected on ASUS) |
+| No quick way to stop charging at 80% (battery health) | **click the battery icon in the bar** to switch between an 80% charge limit and full 100% (uses UPower's charge threshold — no root, shared with GNOME's "Preserve Battery Health"; only on laptops whose firmware supports it) |
 
-## New desktop widgets for end4-pC
+## New widgets for end4-pC
 
 Installed as a patch on top of end4-pC (`end4-pC/widgets-and-auto-arrange.patch`).
-Add them with **right-click on the desktop → Widgets**.
+Add desktop widgets with **right-click on the desktop → Widgets**; add bar widgets in
+**Settings → Bar** (Super+Esc). Re-running `install.sh` upgrades an older version of the patch.
 
 - **GitHub contributions** — your contribution heatmap (last 22 weeks), yearly total,
   current & best streak, hover a day for its count. Reads GitHub's *public* calendar:
@@ -63,6 +65,12 @@ Add them with **right-click on the desktop → Widgets**.
   a notification at each prayer. Defaults to Makkah — set `city`, `latitude`,
   `longitude` under `background.widgets.prayer`. Method angles and per-prayer minute
   `offsets` are configurable to match your local mosque.
+- **Prayer Times in the bar** ("Prayer Times" in Settings → Bar) — next prayer and a
+  countdown next to the clock (highlighted in the last 15 minutes); hover for all of
+  today's times. Same offline data and settings as the desktop widget, so you can use
+  either or both; notifications keep working with just the bar widget.
+- **Charge-limit button** — the bar's battery icon toggles the 80% limit; its hover
+  popup shows the current mode.
 - **Auto-arrange** — when you change the wallpaper, all widgets move onto the calmest
   parts of the image (away from people/subjects), without overlapping each other or the
   bar. Also on **Ctrl+Super+W**. Turn off with `background.widgets.autoArrange: false`.

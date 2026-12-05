@@ -558,6 +558,326 @@ index 0000000..5b6d07f
 +        }
 +    }
 +}
+diff --git a/modules/ii/bar/BatteryIndicator.qml b/modules/ii/bar/BatteryIndicator.qml
+index 1642554..9773ffb 100644
+--- a/modules/ii/bar/BatteryIndicator.qml
++++ b/modules/ii/bar/BatteryIndicator.qml
+@@ -21,6 +21,13 @@ MouseArea {
+ 
+     hoverEnabled: !Config.options.bar.tooltips.clickToShow
+ 
++    // Click: toggle the charge limit (80% <-> 100%), when the laptop supports it
++    cursorShape: Battery.chargeLimitSupported && !Config.options.bar.tooltips.clickToShow ? Qt.PointingHandCursor : Qt.ArrowCursor
++    onClicked: {
++        if (Config.options.bar.tooltips.clickToShow) return;
++        Battery.toggleChargeLimit();
++    }
++
+     BatteryGlyph {
+         id: glyph
+         anchors.centerIn: parent
+diff --git a/modules/ii/bar/BatteryPopup.qml b/modules/ii/bar/BatteryPopup.qml
+index 55fdfe8..a0ba4ae 100644
+--- a/modules/ii/bar/BatteryPopup.qml
++++ b/modules/ii/bar/BatteryPopup.qml
+@@ -109,5 +109,43 @@ StyledPopup {
+                 cardWidth: 160
+             }
+         }
++
++        // Charge limit status (click the battery icon to toggle)
++        Rectangle {
++            visible: Battery.chargeLimitSupported
++            Layout.fillWidth: true
++            implicitHeight: limitRow.implicitHeight + 16
++            radius: Appearance.rounding.small
++            color: Battery.chargeLimitEnabled ? Appearance.colors.colPrimaryContainer : Appearance.colors.colLayer2
++
++            RowLayout {
++                id: limitRow
++                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 12; rightMargin: 12 }
++                spacing: 10
++                MaterialSymbol {
++                    text: Battery.chargeLimitEnabled ? "battery_saver" : "battery_full"
++                    iconSize: Appearance.font.pixelSize.larger
++                    fill: 1
++                    color: Battery.chargeLimitEnabled ? Appearance.colors.colOnPrimaryContainer : Appearance.colors.colOnLayer2
++                }
++                ColumnLayout {
++                    Layout.fillWidth: true
++                    spacing: 0
++                    StyledText {
++                        text: Battery.chargeLimitEnabled
++                            ? Translation.tr("Charge limit: %1%").arg(Battery.chargeLimitEnd)
++                            : Translation.tr("Full charge: 100%")
++                        font.weight: Font.DemiBold
++                        color: Battery.chargeLimitEnabled ? Appearance.colors.colOnPrimaryContainer : Appearance.colors.colOnLayer2
++                    }
++                    StyledText {
++                        text: Translation.tr("Click the battery icon to switch")
++                        font.pixelSize: Appearance.font.pixelSize.smaller
++                        color: Battery.chargeLimitEnabled ? Appearance.colors.colOnPrimaryContainer : Appearance.colors.colOnLayer2
++                        opacity: 0.7
++                    }
++                }
++            }
++        }
+     }
+ }
+diff --git a/modules/ii/bar/PrayerBar.qml b/modules/ii/bar/PrayerBar.qml
+new file mode 100644
+index 0000000..9ee8ca6
+--- /dev/null
++++ b/modules/ii/bar/PrayerBar.qml
+@@ -0,0 +1,118 @@
++pragma ComponentBehavior: Bound
++import qs.modules.common
++import qs.modules.common.widgets
++import qs.services
++import Quickshell
++import QtQuick
++import QtQuick.Layouts
++
++/**
++ * Bar widget: next prayer + countdown, e.g. "🕌 Asr 14:56 · 38m".
++ * Hover for all of today's times. Uses the same offline PrayerTimes service
++ * (and the same city/method settings) as the desktop Prayer Times widget.
++ * Within 15 minutes of the next prayer the countdown is highlighted.
++ */
++MouseArea {
++    id: root
++    property color contentColor: Appearance.colors.colOnLayer1
++    property bool contentColorOverridden: false
++    signal styleEditorRequested()
++    property bool vertical: Config.options.bar.vertical
++
++    Component.onCompleted: PrayerTimes.consumers++
++    Component.onDestruction: PrayerTimes.consumers--
++
++    readonly property bool ready: PrayerTimes.nextKey !== ""
++    readonly property bool soon: ready && PrayerTimes.minutesLeft <= 15
++    readonly property string nextName: PrayerTimes.names[PrayerTimes.nextKey] ?? ""
++    readonly property string shortCountdown: {
++        const m = PrayerTimes.minutesLeft;
++        return m >= 60 ? `${Math.floor(m / 60)}h${(m % 60).toString().padStart(2, "0")}` : `${m}m`;
++    }
++
++    implicitWidth: vertical ? Appearance.sizes.verticalBarWidth : (contentLoader.item?.implicitWidth ?? 0) + 10
++    implicitHeight: vertical ? (contentLoader.item?.implicitHeight ?? 0) + 8 : Appearance.sizes.barHeight
++
++    hoverEnabled: !Config.options.bar.tooltips.clickToShow
++    acceptedButtons: Qt.RightButton
++    onPressAndHold: (mouse) => { if (mouse.button === Qt.RightButton) root.styleEditorRequested() }
++
++    Loader {
++        id: contentLoader
++        anchors.centerIn: parent
++        sourceComponent: root.vertical ? colContent : rowContent
++    }
++
++    Component {
++        id: rowContent
++        RowLayout {
++            spacing: 5
++            MaterialSymbol {
++                text: "mosque"
++                iconSize: Appearance.font.pixelSize.large
++                fill: root.soon ? 1 : 0
++                color: root.soon ? Appearance.colors.colPrimary : root.contentColor
++                Layout.alignment: Qt.AlignVCenter
++            }
++            StyledText {
++                visible: root.ready
++                text: root.nextName
++                font.pixelSize: Appearance.font.pixelSize.small
++                color: root.contentColor
++                Layout.alignment: Qt.AlignVCenter
++            }
++            StyledText {
++                visible: root.ready
++                text: Qt.formatTime(PrayerTimes.nextAt, "hh:mm")
++                font.pixelSize: Appearance.font.pixelSize.small
++                font.weight: Font.DemiBold
++                font.family: Appearance.font.family.numbers
++                color: root.contentColor
++                Layout.alignment: Qt.AlignVCenter
++            }
++            // Countdown chip
++            Rectangle {
++                visible: root.ready
++                Layout.alignment: Qt.AlignVCenter
++                implicitHeight: 18
++                implicitWidth: countdownText.implicitWidth + 10
++                radius: 9
++                color: root.soon ? Appearance.colors.colPrimary
++                     : Qt.rgba(root.contentColor.r, root.contentColor.g, root.contentColor.b, 0.12)
++                StyledText {
++                    id: countdownText
++                    anchors.centerIn: parent
++                    text: root.shortCountdown
++                    font.pixelSize: Appearance.font.pixelSize.smaller
++                    font.weight: Font.DemiBold
++                    color: root.soon ? Appearance.colors.colOnPrimary : root.contentColor
++                }
++            }
++        }
++    }
++
++    Component {
++        id: colContent
++        ColumnLayout {
++            spacing: 0
++            MaterialSymbol {
++                Layout.alignment: Qt.AlignHCenter
++                text: "mosque"
++                iconSize: Appearance.font.pixelSize.large
++                fill: root.soon ? 1 : 0
++                color: root.soon ? Appearance.colors.colPrimary : root.contentColor
++            }
++            StyledText {
++                Layout.alignment: Qt.AlignHCenter
++                visible: root.ready
++                text: root.shortCountdown
++                font.pixelSize: Appearance.font.pixelSize.smallest
++                color: root.contentColor
++            }
++        }
++    }
++
++    PrayerBarPopup {
++        hoverTarget: root
++    }
++}
+diff --git a/modules/ii/bar/PrayerBarPopup.qml b/modules/ii/bar/PrayerBarPopup.qml
+new file mode 100644
+index 0000000..4f18c59
+--- /dev/null
++++ b/modules/ii/bar/PrayerBarPopup.qml
+@@ -0,0 +1,100 @@
++pragma ComponentBehavior: Bound
++import qs.modules.common
++import qs.modules.common.widgets
++import qs.services
++import QtQuick
++import QtQuick.Layouts
++
++/** Hover popup for the bar's prayer widget: next prayer + today's six times. */
++StyledPopup {
++    id: root
++
++    readonly property var opts: Config.options.background.widgets.prayer
++
++    ColumnLayout {
++
++        spacing: 6
++
++        // Header: next prayer
++        Rectangle {
++            Layout.fillWidth: true
++            Layout.minimumWidth: 300 // the popup sizes itself from the layout's natural width
++            implicitHeight: hero.implicitHeight + 20
++            radius: Appearance.rounding.normal
++            color: Appearance.colors.colPrimaryContainer
++
++            RowLayout {
++                id: hero
++                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 14; rightMargin: 14 }
++                spacing: 10
++                MaterialSymbol {
++                    text: "mosque"
++                    iconSize: 26
++                    fill: 1
++                    color: Appearance.colors.colOnPrimaryContainer
++                }
++                ColumnLayout {
++                    Layout.fillWidth: true
++                    spacing: -2
++                    StyledText {
++                        text: (PrayerTimes.names[PrayerTimes.nextKey] ?? "") + "  ·  " + (PrayerTimes.arabicNames[PrayerTimes.nextKey] ?? "")
++                        font.weight: Font.DemiBold
++                        color: Appearance.colors.colOnPrimaryContainer
++                    }
++                    StyledText {
++                        text: Translation.tr("in %1").arg(PrayerTimes.countdown) + "  ·  " + root.opts.city
++                        font.pixelSize: Appearance.font.pixelSize.smaller
++                        color: Appearance.colors.colOnPrimaryContainer
++                        opacity: 0.75
++                    }
++                }
++                StyledText {
++                    Layout.alignment: Qt.AlignVCenter
++                    text: Qt.formatTime(PrayerTimes.nextAt, "hh:mm")
++                    font.pixelSize: Appearance.font.pixelSize.larger
++                    font.weight: Font.Bold
++                    font.family: Appearance.font.family.numbers
++                    color: Appearance.colors.colOnPrimaryContainer
++                }
++            }
++        }
++
++        // Today's times
++        Repeater {
++            model: PrayerTimes.order
++            delegate: RowLayout {
++                id: row
++                required property string modelData
++                readonly property bool isNext: modelData === PrayerTimes.nextKey
++                    && Qt.formatDate(PrayerTimes.nextAt, "yyyyMMdd") === Qt.formatDate(PrayerTimes.now, "yyyyMMdd")
++                readonly property bool passed: PrayerTimes.isPassed(modelData) && !isNext
++                Layout.fillWidth: true
++                Layout.leftMargin: 6
++                Layout.rightMargin: 6
++                spacing: 8
++                opacity: passed ? 0.45 : 1
++
++                MaterialSymbol {
++                    text: row.modelData === "sunrise" ? "wb_twilight" : (row.isNext ? "notifications_active" : "schedule")
++                    iconSize: Appearance.font.pixelSize.normal
++                    fill: row.isNext ? 1 : 0
++                    color: row.isNext ? Appearance.colors.colPrimary : Appearance.colors.colOnSurfaceVariant
++                }
++                StyledText {
++                    Layout.fillWidth: true
++                    text: PrayerTimes.names[row.modelData] + "  ·  " + PrayerTimes.arabicNames[row.modelData]
++                    font.pixelSize: Appearance.font.pixelSize.small
++                    font.weight: row.isNext ? Font.DemiBold : Font.Normal
++                    color: row.isNext ? Appearance.colors.colPrimary : Appearance.colors.colOnSurfaceVariant
++                }
++                StyledText {
++                    text: PrayerTimes.today[row.modelData] ?? "--:--"
++                    font.pixelSize: Appearance.font.pixelSize.small
++                    font.family: Appearance.font.family.numbers
++                    font.weight: row.isNext ? Font.Bold : Font.Medium
++                    color: row.isNext ? Appearance.colors.colPrimary : Appearance.colors.colOnSurfaceVariant
++                }
++            }
++        }
++    }
++}
+diff --git a/modules/ii/settings/DashboardBarWidgets.qml b/modules/ii/settings/DashboardBarWidgets.qml
+index fad2187..dcef178 100644
+--- a/modules/ii/settings/DashboardBarWidgets.qml
++++ b/modules/ii/settings/DashboardBarWidgets.qml
+@@ -8,6 +8,7 @@ QtObject {
+         { id: "leftSidebarButton", name: Translation.tr("Left Sidebar Button"), icon: "left_panel_open" },
+         { id: "workspaces", name: Translation.tr("Workspaces"), icon: "steppers" },
+         { id: "weatherBar", name: Translation.tr("Weather"), icon: "flare" },
++        { id: "prayerBar", name: Translation.tr("Prayer Times"), icon: "mosque" },
+         { id: "liveWallpaper", name: Translation.tr("Live wallpaper"), icon: "play_pause" },
+         { id: "media", name: Translation.tr("Media"), icon: "music_note" },
+         { id: "resources", name: Translation.tr("Resources"), icon: "empty_dashboard" },
+diff --git a/modules/ii/settings/pages/BarConfig.qml b/modules/ii/settings/pages/BarConfig.qml
+index 943ecc8..a5ce1aa 100644
+--- a/modules/ii/settings/pages/BarConfig.qml
++++ b/modules/ii/settings/pages/BarConfig.qml
+@@ -20,6 +20,7 @@ ContentPage {
+         { id: "leftSidebarButton", name: Translation.tr("Left Sidebar Button"),  icon: "left_panel_open" },
+         { id: "workspaces",        name: Translation.tr("Workspaces"),           icon: "steppers" },
+         { id: "weatherBar",        name: Translation.tr("Weather"),              icon: "flare" },
++        { id: "prayerBar",         name: Translation.tr("Prayer Times"),         icon: "mosque" },
+         { id: "liveWallpaper",     name: Translation.tr("Live wallpaper"),        icon: "play_pause" },
+         { id: "media",             name: Translation.tr("Media"),                icon: "music_note" },
+         { id: "resources",         name: Translation.tr("Resources"),            icon: "empty_dashboard" },
 diff --git a/scripts/github/contributions.py b/scripts/github/contributions.py
 new file mode 100755
 index 0000000..2e6b2e9
@@ -900,6 +1220,72 @@ index 0000000..d24f958
 +
 +if __name__ == "__main__":
 +    main()
+diff --git a/services/Battery.qml b/services/Battery.qml
+index 83a3f1e..0596bdc 100644
+--- a/services/Battery.qml
++++ b/services/Battery.qml
+@@ -115,4 +115,61 @@ Singleton {
+             Audio.playSystemSound("power-unplug")
+         }
+     }
++
++    // ── Charge limit ("preserve battery health") ─────────────────
++    // Uses UPower's charge threshold (same switch as GNOME's battery-health
++    // setting): no root/sudo needed, the laptop firmware does the limiting.
++    property bool chargeLimitSupported: false
++    property bool chargeLimitEnabled: false
++    property int chargeLimitEnd: 80
++
++    readonly property string _upowerBattery: "p=$(upower -e | grep -m1 '/battery_'); "
++    function refreshChargeLimit() {
++        chargeLimitReadProc.running = false;
++        chargeLimitReadProc.running = true;
++    }
++    function setChargeLimit(enabled) {
++        if (!root.chargeLimitSupported) return;
++        chargeLimitSetProc.enabled = enabled;
++        chargeLimitSetProc.running = true;
++    }
++    function toggleChargeLimit() { setChargeLimit(!root.chargeLimitEnabled) }
++
++    Component.onCompleted: refreshChargeLimit()
++
++    Process {
++        id: chargeLimitReadProc
++        command: ["bash", "-c", root._upowerBattery
++            + "for k in ChargeThresholdSupported ChargeThresholdEnabled ChargeEndThreshold; do "
++            + "busctl get-property org.freedesktop.UPower \"$p\" org.freedesktop.UPower.Device $k | cut -d' ' -f2; done"]
++        stdout: StdioCollector {
++            id: chargeLimitOut
++            onStreamFinished: {
++                const v = chargeLimitOut.text.trim().split("\n");
++                if (v.length < 3) return;
++                root.chargeLimitSupported = v[0] === "true";
++                root.chargeLimitEnabled = v[1] === "true";
++                root.chargeLimitEnd = parseInt(v[2]) || 80;
++            }
++        }
++    }
++
++    Process {
++        id: chargeLimitSetProc
++        property bool enabled: true
++        command: ["bash", "-c", root._upowerBattery
++            + `busctl call org.freedesktop.UPower "$p" org.freedesktop.UPower.Device EnableChargeThreshold b ${enabled}`]
++        onExited: (exitCode) => {
++            root.refreshChargeLimit();
++            Quickshell.execDetached([
++                "notify-send", "-a", "Shell", "-i", "battery", "--hint=int:transient:1",
++                exitCode !== 0 ? Translation.tr("Couldn't change the charge limit")
++                    : chargeLimitSetProc.enabled ? Translation.tr("Charge limit on")
++                    : Translation.tr("Charge limit off"),
++                exitCode !== 0 ? "" : chargeLimitSetProc.enabled
++                    ? Translation.tr("Charging stops at %1% to protect the battery").arg(root.chargeLimitEnd)
++                    : Translation.tr("The battery will charge to 100%")
++            ]);
++        }
++    }
+ }
 diff --git a/services/DesktopWidgets.qml b/services/DesktopWidgets.qml
 index c114926..05d26be 100644
 --- a/services/DesktopWidgets.qml

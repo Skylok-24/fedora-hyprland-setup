@@ -221,16 +221,34 @@ bold "6. end4-pC shell"
 if [[ -d $SHELL_DIR ]]; then
     ask "Tweaks: dnf for updates, battery + keyboard layout + power mode in the bar, no black flash on fullscreen?" y \
         && ii_config tweaks || true
-    info "Widgets: GitHub contributions, Prayer Times (offline), auto-arrange on wallpaper change"
-    if ask "Install the new desktop widgets?" y; then
+    info "Widgets: GitHub contributions, Prayer Times (desktop + bar), auto-arrange,"
+    info "and a charge-limit button on the bar's battery icon"
+    if ask "Install the end4-pC additions?" y; then
         patch="$REPO_DIR/end4-pC/widgets-and-auto-arrange.patch"
+        rel="end4-pC/widgets-and-auto-arrange.patch"
         if git -C "$SHELL_DIR" apply --reverse --check "$patch" 2>/dev/null; then
-            ok "widgets already installed"
+            ok "already installed (latest version)"
         elif git -C "$SHELL_DIR" apply --check "$patch" 2>/dev/null; then
             run git -C "$SHELL_DIR" apply "$patch"
-            ok "widgets installed — add them via right-click on the desktop → Widgets"
+            ok "installed — add widgets via right-click on the desktop → Widgets"
         else
-            warn "the widget patch doesn't apply to your end4-pC version (update end4-pC or open an issue)"
+            # An older version may be installed: find it in this repo's history,
+            # undo it, then apply the new one.
+            upgraded=0
+            for rev in $(git -C "$REPO_DIR" log --format=%h -- "$rel" 2>/dev/null); do
+                old=$(mktemp)
+                git -C "$REPO_DIR" show "$rev:$rel" > "$old" 2>/dev/null || { rm -f "$old"; continue; }
+                if git -C "$SHELL_DIR" apply --reverse --check "$old" 2>/dev/null; then
+                    if (( DRY )); then info "[dry-run] would upgrade from version $rev"
+                    else
+                        git -C "$SHELL_DIR" apply --reverse "$old" && git -C "$SHELL_DIR" apply "$patch" \
+                            && ok "upgraded from version $rev"
+                    fi
+                    upgraded=1; rm -f "$old"; break
+                fi
+                rm -f "$old"
+            done
+            (( upgraded )) || warn "the patch doesn't apply to your end4-pC version (update end4-pC or open an issue)"
         fi
     fi
 fi
