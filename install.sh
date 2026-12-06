@@ -256,6 +256,12 @@ if ask "Apply to the apps you have installed?" y; then
         done
     fi
 
+    # XWayland apps ignore GNOME's text-scaling-factor (Wayland apps honour it) and read
+    # Xft.dpi instead -> without this their text is smaller than everything else.
+    run install -D -m 755 "$REPO_DIR/bin/xwayland-dpi.sh" "$HOME/.local/bin/xwayland-dpi.sh"
+    add_snippet "$HYPR_CUSTOM/execs.lua" "xwayland-dpi" "$REPO_DIR/hypr/custom/xwayland-dpi.snippet.lua"
+    if (( ! DRY )) && [[ -n ${DISPLAY:-} ]]; then "$HOME/.local/bin/xwayland-dpi.sh" >/dev/null 2>&1 && ok "Xft.dpi set (restart open apps to see it)" || true; fi
+
     # VS Code: GNOME Keyring under Hyprland (otherwise it asks for "weaker encryption")
     argv="$HOME/.vscode/argv.json"
     if [[ -f $argv ]] && ! grep -q '"password-store"' "$argv"; then
