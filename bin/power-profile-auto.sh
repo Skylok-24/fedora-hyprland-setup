@@ -15,9 +15,19 @@ apply() {
         false) profile="balanced" ;;
         *)     return ;;
     esac
-    busctl set-property net.hadess.PowerProfiles /net/hadess/PowerProfiles \
-        net.hadess.PowerProfiles ActiveProfile s "$profile" \
-        && echo "OnBattery=$on_battery -> $profile"
+    # Right after login (auto-login + lock screen) the session may not be
+    # authorized yet ("Unauthorized"): retry for up to ~90 s instead of giving up,
+    # otherwise the laptop can stay in Power Saver and feel laggy after boot.
+    local i
+    for i in $(seq 1 30); do
+        if busctl set-property net.hadess.PowerProfiles /net/hadess/PowerProfiles \
+            net.hadess.PowerProfiles ActiveProfile s "$profile" 2>/dev/null; then
+            echo "OnBattery=$on_battery -> $profile${i:+ (attempt $i)}"
+            return
+        fi
+        sleep 3
+    done
+    echo "could not set $profile after 30 attempts" >&2
 }
 
 apply
