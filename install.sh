@@ -212,6 +212,13 @@ info "Brave/Chrome, VS Code & Electron apps: XWayland (Vulkan made Brave's GPU c
 info "Also turns on GPU video decoding in Brave/Chrome and uses GNOME Keyring for passwords."
 if ask "Apply to the apps you have installed?" y; then
     chromium_flags="--ozone-platform=x11 --enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiVideoDecoder,VaapiIgnoreDriverChecks --password-store=gnome-libsecret"
+    # Brave/Chrome under XWayland ignore both GNOME's text scaling and Xft.dpi (Electron
+    # apps do read Xft.dpi): pass the same scale explicitly so pages aren't smaller.
+    tsf=$(gsettings get org.gnome.desktop.interface text-scaling-factor 2>/dev/null || echo 1)
+    if awk -v f="$tsf" 'BEGIN{exit !(f+0 > 0 && (f+0 < 0.99 || f+0 > 1.01))}'; then
+        chromium_flags="--ozone-platform=x11 --force-device-scale-factor=$tsf ${chromium_flags#--ozone-platform=x11 }"
+        info "Brave/Chrome scale: $tsf (from GNOME text scaling)"
+    fi
     for f in brave-browser.desktop brave-browser-beta.desktop com.brave.Browser.desktop com.brave.Browser.beta.desktop \
              google-chrome.desktop com.google.Chrome.desktop; do
         patch_desktop "$f" "$chromium_flags" || true
