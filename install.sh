@@ -220,7 +220,41 @@ if ask "Apply to the apps you have installed?" y; then
              excalidraw-desktop.desktop; do
         patch_desktop "$f" "--ozone-platform=x11" || true
     done
+    # Any other native Electron/Chromium app (Postman, Discord .rpm, Claude Desktop, ...):
+    # its binary sits next to chrome_crashpad_handler / v8_context_snapshot.bin.
+    for src in /usr/share/applications/*.desktop; do
+        f=$(basename "$src")
+        [[ -f $APPS_DIR/$f ]] && continue                     # already has a user copy
+        grep -q -- "--ozone-platform" "$src" && continue
+        case $f in brave-*|google-chrome*|chromium*|microsoft-edge*|vivaldi*|opera*) continue ;; esac
+        exe=$(sed -n 's/^Exec=//p' "$src" | head -1 | awk '{print $1}')
+        exe=$(command -v -- "$exe" 2>/dev/null) || continue
+        exe=$(readlink -f -- "$exe"); dir=$(dirname -- "$exe")
+        if [[ $(head -c2 -- "$exe" 2>/dev/null) == "#!" ]]; then   # wrapper script: look for the real binary dir
+            real=$(grep -oE '/(opt|usr/lib(64)?|usr/share)/[^ "'"'"']+' -- "$exe" | head -1 || true)
+            if [[ -n $real ]]; then [[ -d $real ]] && dir=$real || dir=$(dirname -- "$real"); fi
+        fi
+        [[ -f $dir/chrome_crashpad_handler || -f $dir/v8_context_snapshot.bin ]] || continue
+        patch_desktop "$f" "--ozone-platform=x11" || true
+    done
     run update-desktop-database "$APPS_DIR" 2>/dev/null || true
+
+    # Flatpak Electron apps (Notion, Discord, Slack, ...). Launcher flags are not enough:
+    # some (Notion) add --ozone-platform=wayland themselves when XDG_SESSION_TYPE=wayland,
+    # and Flatpak's "fallback-x11" hides $DISPLAY while the Wayland socket is allowed.
+    if command -v flatpak >/dev/null; then
+        for app in $(flatpak list --app --columns=application 2>/dev/null); do
+            flatpak info -m "$app" 2>/dev/null | grep -q '^base=app/org.electronjs.Electron2.BaseApp' || continue
+            loc=$(flatpak info -l "$app" 2>/dev/null) || continue          # real Electron app, not e.g. Zoom (Qt + CEF)
+            [[ -n $(find "$loc/files" -maxdepth 6 -name app.asar -print -quit 2>/dev/null) ]] || continue
+            if flatpak override --user --show "$app" 2>/dev/null | grep -q 'ELECTRON_OZONE_PLATFORM_HINT=x11'; then
+                ok "$app already on XWayland"; continue
+            fi
+            run flatpak override --user --env=XDG_SESSION_TYPE=x11 --env=ELECTRON_OZONE_PLATFORM_HINT=x11 \
+                --nosocket=fallback-x11 --socket=x11 "$app"
+            (( DRY )) || ok "$app -> XWayland (undo: flatpak override --user --reset $app)"
+        done
+    fi
 
     # VS Code: GNOME Keyring under Hyprland (otherwise it asks for "weaker encryption")
     argv="$HOME/.vscode/argv.json"

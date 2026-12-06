@@ -38,7 +38,7 @@ Floating bar with battery, keyboard layout and power-mode button:
 | Problem on Fedora + Hyprland | Fix |
 |---|---|
 | **File pickers, Flatpak "Show in folder", screen sharing don't work** — `xdg-desktop-portal` never starts because `graphical-session.target` isn't active (GNOME starts it, Hyprland doesn't) | A small `hyprland-session.target` started at login |
-| **~1.2 s freeze + black flash when Brave / Chrome / VS Code / Electron apps go fullscreen** (AMD GPU, native Wayland, OpenGL) | XWayland (`--ozone-platform=x11`) for Brave, Chrome, VS Code and Electron apps, applied through user copies of their launchers. (Vulkan — `--use-angle=vulkan` — also avoids the freeze, but in daily use Brave's GPU process crashed and fell back to CPU rendering: high CPU, heat, system-wide lag.) |
+| **~1.2 s freeze + black flash when Brave / Chrome / VS Code / Electron apps go fullscreen** (AMD GPU, native Wayland, OpenGL) | XWayland for Brave, Chrome, VS Code and every Electron app found: native apps (detected next to `chrome_crashpad_handler`, e.g. Postman, Claude Desktop) get `--ozone-platform=x11` in user copies of their launchers; Flatpak Electron apps (Notion, Discord, Slack…) get a `flatpak override` (`XDG_SESSION_TYPE=x11`, X11 socket), since Notion forces Wayland on its own otherwise. (Vulkan — `--use-angle=vulkan` — also avoids the freeze, but in daily use Brave's GPU process crashed and fell back to CPU rendering: high CPU, heat, system-wide lag.) |
 | **Videos decoded on the CPU** — Fedora's Mesa has no H.264/HEVC VA-API decoding | `mesa-va-drivers-freeworld` from RPM Fusion + GPU decoding flags for Brave/Chrome |
 | **VS Code asks for "weaker encryption"** — it can't detect the keyring under Hyprland | `"password-store": "gnome-libsecret"` in `~/.vscode/argv.json` (also set for Brave/Chrome) |
 | **USB drives don't mount automatically** | `udiskie` at login |
@@ -116,7 +116,11 @@ Add desktop widgets with **right-click on the desktop → Widgets**; add bar wid
 
 ## Tips
 
-- If another Electron app freezes on fullscreen, start it with `--ozone-platform=x11`.
+- If an Electron app installed later freezes on fullscreen, run `./install.sh` again (it only adds what's missing), or start it with `--ozone-platform=x11`. For a Flatpak app:
+  ```bash
+  flatpak override --user --env=XDG_SESSION_TYPE=x11 --env=ELECTRON_OZONE_PLATFORM_HINT=x11 --nosocket=fallback-x11 --socket=x11 <app.id>
+  ```
+  Undo with `flatpak override --user --reset <app.id>`. Check with `hyprctl clients` — the app should show `xwayland: 1`.
 - If a Chromium browser suddenly makes the whole system slow and hot, check whether its GPU
   process gave up: `ps -eo args | grep -- '--type=gpu-process'` showing
   `--gpu-recent-crash-count=N` or `--use-gl=disabled` means it now renders on the CPU.
