@@ -38,7 +38,7 @@ Floating bar with battery, keyboard layout and power-mode button:
 | Problem on Fedora + Hyprland | Fix |
 |---|---|
 | **File pickers, Flatpak "Show in folder", screen sharing don't work** — `xdg-desktop-portal` never starts because `graphical-session.target` isn't active (GNOME starts it, Hyprland doesn't) | A small `hyprland-session.target` started at login |
-| **~1.2 s freeze + black flash when Brave / Chrome / VS Code / Electron apps go fullscreen** (AMD GPU, native Wayland, OpenGL) | Brave & Chrome: Vulkan rendering (`--use-angle=vulkan`). VS Code & older Electron apps: XWayland (`--ozone-platform=x11`). Applied through user copies of their launchers |
+| **~1.2 s freeze + black flash when Brave / Chrome / VS Code / Electron apps go fullscreen** (AMD GPU, native Wayland, OpenGL) | XWayland (`--ozone-platform=x11`) for Brave, Chrome, VS Code and Electron apps, applied through user copies of their launchers. (Vulkan — `--use-angle=vulkan` — also avoids the freeze, but in daily use Brave's GPU process crashed and fell back to CPU rendering: high CPU, heat, system-wide lag.) |
 | **Videos decoded on the CPU** — Fedora's Mesa has no H.264/HEVC VA-API decoding | `mesa-va-drivers-freeworld` from RPM Fusion + GPU decoding flags for Brave/Chrome |
 | **VS Code asks for "weaker encryption"** — it can't detect the keyring under Hyprland | `"password-store": "gnome-libsecret"` in `~/.vscode/argv.json` (also set for Brave/Chrome) |
 | **USB drives don't mount automatically** | `udiskie` at login |
@@ -116,9 +116,11 @@ Add desktop widgets with **right-click on the desktop → Widgets**; add bar wid
 
 ## Tips
 
-- If another Electron app freezes on fullscreen, test it with
-  `--use-angle=vulkan` (check its terminal output for *"GPU process exited"* — if the GPU
-  process crashes, use `--ozone-platform=x11` instead).
+- If another Electron app freezes on fullscreen, start it with `--ozone-platform=x11`.
+- If a Chromium browser suddenly makes the whole system slow and hot, check whether its GPU
+  process gave up: `ps -eo args | grep -- '--type=gpu-process'` showing
+  `--gpu-recent-crash-count=N` or `--use-gl=disabled` means it now renders on the CPU.
+  Fully close and reopen the browser (and avoid `--use-angle=vulkan`).
 - Don't remove GNOME: Hyprland uses some of its parts (keyring, portal, Nautilus), and it's
   your fallback if an update breaks Hyprland. It costs nothing while you're in Hyprland.
 

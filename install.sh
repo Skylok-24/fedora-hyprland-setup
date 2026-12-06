@@ -208,10 +208,10 @@ echo
 
 # ── 5. Electron / Chromium apps ────────────────────────────────────────────
 bold "5. Fix 1-second freeze + black flash when Chromium/Electron apps go fullscreen"
-info "Brave/Chrome: Vulkan rendering · VS Code & older Electron apps: XWayland"
+info "Brave/Chrome, VS Code & Electron apps: XWayland (Vulkan made Brave's GPU crash in daily use)"
 info "Also turns on GPU video decoding in Brave/Chrome and uses GNOME Keyring for passwords."
 if ask "Apply to the apps you have installed?" y; then
-    chromium_flags="--ozone-platform-hint=auto --use-angle=vulkan --enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiVideoDecoder,VaapiIgnoreDriverChecks --password-store=gnome-libsecret"
+    chromium_flags="--ozone-platform=x11 --enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiVideoDecoder,VaapiIgnoreDriverChecks --password-store=gnome-libsecret"
     for f in brave-browser.desktop brave-browser-beta.desktop com.brave.Browser.desktop com.brave.Browser.beta.desktop \
              google-chrome.desktop com.google.Chrome.desktop; do
         patch_desktop "$f" "$chromium_flags" || true
